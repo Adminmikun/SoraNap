@@ -1,0 +1,29 @@
+name: SoraNap
+version: '${project.version}'
+main: vn.soramc.soranap.SoraNapPlugin
+api-version: '1.21'
+authors:
+  - Adminmikun
+  - SoraMC
+description: Plugin nap coin, thong bao uu dai chat va kich hoat hieu ung buff toan server cho SoraMC
+softdepend:
+  - PlaceholderAPI
+  - PlayerPoints
+  - CoinsEngine
+
+commands:
+  nap:
+    description: Lenh quan tri nap coin va xem trang thai buff toan server
+    usage: '/nap admin give <player> <so_tien> | /nap admin <promo|status|clear|reload>'
+    aliases:
+      - soranap
+  napthongbao:
+    description: Bat hoac tat thong bao uu dai nap tren chat toan server
+    usage: '/napthongbao <noi_dung> <time> | /napthongbao <stop|status>'
+    aliases:
+      - ntb
+
+permissions:
+  soranap.admin:
+    description: Quyen admin su dung lenh /nap admin va /napthongbao
+    default: op

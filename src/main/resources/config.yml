@@ -1,0 +1,214 @@
+# ============================================================
+# SoraNap v1.2.8 - Cấu hình nạp Coin, Thông Báo Ưu Đãi & Buff toàn server
+# Hỗ trợ màu Legacy (&a, &6...) và màu Hex (&#RRGGBB) cho Java & Bedrock
+# Tương thích Paper / Purpur / Leaf 1.21+ -> 26.2+
+# ============================================================
+
+currency:
+  # Tỉ lệ quy đổi: bao nhiêu VND = 1 Coin (mặc định 1000 VND = 1 Coin -> 50k = 50 Coin)
+  vnd-per-coin: 1000
+  # Hệ số nhân mặc định khi KHÔNG bật sự kiện khuyến mãi bằng /nap admin promo
+  bonus-multiplier: 1.0
+  # Giới hạn số tiền nạp tối thiểu / tối đa mỗi lệnh (tránh gõ nhầm)
+  min-vnd: 1000
+  max-vnd: 100000000
+  # Danh sách lệnh console tự động chạy để cộng Coin cho người nạp
+  # - Nếu dùng PlayerPoints: "points give %player% %coin%"
+  # - Nếu dùng CoinsEngine:  "coinsengine give %player% coin %coin%"
+  coin-commands:
+    - "points give %player% %coin%"
+
+# ============================================================
+# Thông báo ưu đãi trên Chat (Giờ Việt Nam UTC+7)
+# Cú pháp: /napthongbao "<nội dung>" <time> <60s|10|10l>
+# ============================================================
+announce:
+  # Chu kỳ nhắc lại mặc định (GIÂY) khi Admin không nhập tham số thứ 3
+  interval-seconds: 300
+  # Tự động gửi thông báo trong chat cho người chơi mới vào server
+  notify-on-join: true
+  messages:
+    usage: "&#FFE066Cú pháp: &f/napthongbao \"<nội dung>\" <time> <60s|10l> &7(VD: /napthongbao \"Đang x2 nạp!\" 23:59 10l) &#FFE066hoặc &f/napthongbao <stop|status>"
+    invalid-time: "&#FF6B6BThời gian không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE0662h, 30m, 23:59, 25/12 23:59, forever"
+    invalid-repeat: "&#FF6B6BLặp lại không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE06660s &7(mỗi 60 giây) hoặc &#FFE06610 / 10l &7(10 lần)"
+    invalid-interval: "&#FF6B6BSố giây nhắc lại không hợp lệ! Ví dụ: &#FFE06630s, 60s, 120"
+    interval-updated: "&#80ED99Đã đổi chu kỳ nhắc lại thành mỗi &#FFE066%interval%&#80ED99!"
+    started-admin: "&#80ED99Đã bật thông báo nạp &8(&#FFE066%interval% &8| &7Hết hạn VN: &f%end_time_vn%&8)&#80ED99: &f%content%"
+    stopped-admin: "&#FFD166Đã tắt thông báo ưu đãi nạp."
+    status-active: "&#FF8FABThông báo nạp &8(&#FFE066%interval% &8| &7Đến VN: &f%end_time_vn% &8| &#80ED99Còn %time%&8)&8: &f%content%"
+    status-inactive: "&7Hiện không có thông báo ưu đãi nạp nào đang chạy."
+    ended: "&7Thông báo ưu đãi nạp đã kết thúc."
+    broadcast-chat:
+      - ""
+      - "&#FF758F&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "  &#FF758F&l📢 &#FFE066&lTHÔNG BÁO ƯU ĐÃI NẠP &#FF758F&l📢"
+      - "  &#FFF1E6%content%"
+      - "  &7⏳ Áp dụng đến: &#FFE066%end_time_vn% &8(&#80ED99Còn %time%&8)"
+      - "&#FF758F&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - ""
+    repeat-chat:
+      - "&#FF758F&l[Ưu Đãi Nạp] &#FFF1E6%content% &8(&7Đến &#FFE066%end_time_vn% &8• &#80ED99Còn %time%&8)"
+    join-chat:
+      - "&#FF758F&l[Ưu Đãi Nạp] &#FFF1E6%content% &8(&7Đến &#FFE066%end_time_vn% &8• &#80ED99Còn %time%&8)"
+    help:
+      - "&#FF758F&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "  &#FF758F&l📢 &#FFE066&lHƯỚNG DẪN LỆNH /NAPTHONGBAO (GIỜ VN UTC+7)"
+      - "  &#FFE066/napthongbao \"<nội dung>\" <time> <60s|10l>"
+      - "  &7• Lặp theo giây: &f/napthongbao \"Ưu đãi +50% Coin!\" 2h 60s"
+      - "  &7• Lặp theo số lần: &f/napthongbao \"X2 nạp hôm nay!\" 23:59 10l"
+      - "  &7• Theo ngày giờ VN: &f/napthongbao \"X2 cuối tuần!\" 25/12 23:59 10"
+      - "  &#FFE066/napthongbao interval <giây> &8- &fĐổi chu kỳ nhắc lại"
+      - "  &#FFE066/napthongbao status &8- &fXem thông báo đang chạy"
+      - "  &#FFE066/napthongbao stop &8- &fTắt thông báo ưu đãi"
+      - "&#FF758F&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+# ============================================================
+# Khuyến mãi tự nhân Coin: /nap admin promo start <+50%|x2> [time]
+# ============================================================
+promo:
+  auto-announce-interval-minutes: 0
+  notify-on-join: true
+
+  bossbar:
+    enabled: false
+    color: PINK
+    overlay: PROGRESS
+    title: "&#C77DFF&l🔥 KHUYẾN MÃI NẠP &#FFE066&l%promo_label% &8| &fCòn: &#80ED99%promo_time%"
+
+  title:
+    enabled: false
+    main: "&#C77DFF&l🔥 SỰ KIỆN KHUYẾN MÃI NẠP 🔥"
+    sub: "&fƯu đãi &#FFE066&l%promo_label% Coin &7• &#80ED99Thời hạn: &f%promo_time%"
+
+  sound:
+    enabled: false
+    key: "ui.toast.challenge_complete"
+    volume: 0.9
+    pitch: 1.0
+
+  messages:
+    started-broadcast:
+      - ""
+      - "&#C77DFF&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "  &#C77DFF&l🔥 &#FFE066&lSỰ KIỆN KHUYẾN MÃI NẠP ĐÃ BẮT ĐẦU! &#C77DFF&l🔥"
+      - "  &fMức ưu đãi: &#FFE066&l%promo_label% Coin &7(x%promo_multiplier%)"
+      - "  &fThời hạn: &#80ED99%promo_time%"
+      - "&#C77DFF&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - ""
+    auto-announce:
+      - "&#C77DFF&l[Khuyến Mãi] &fServer đang mở ưu đãi &#FFE066&l%promo_label% Coin &8(&#80ED99Còn %promo_time%&8)&f!"
+    join-notify:
+      - "&#C77DFF&l[Khuyến Mãi] &fServer đang mở ưu đãi &#FFE066&l%promo_label% Coin &8(&#80ED99Còn %promo_time%&8)&f!"
+    ended: "&7Sự kiện khuyến mãi nạp đã kết thúc."
+
+buff:
+  enabled: true
+  duration-minutes: 15
+  pick-mode: ALL
+  pick-count: 3
+  stack-mode: EXTEND
+  max-duration-minutes: 60
+
+  ambient: true
+  particles: false
+  icon: true
+
+  reapply-on-join: true
+  reapply-on-respawn: true
+
+  world-blacklist: []
+
+  pool:
+    - effect: "speed"
+      level: 2
+      name: "Tốc Độ II"
+    - effect: "regeneration"
+      level: 3
+      name: "Hồi Máu III"
+    - effect: "absorption"
+      level: 2
+      name: "Hấp Thụ II"
+    - effect: "luck"
+      level: 2
+      name: "May Mắn II"
+    - effect: "jump_boost"
+      level: 2
+      name: "Nhảy Cao II"
+
+bossbar:
+  enabled: true
+  color: YELLOW
+  overlay: PROGRESS
+  title: "&#FFD166✦ &#FFE066Buff Nạp từ &#72EFDD%donor% &8| &#90E0EF%effects% &8| &#80ED99Còn %time%"
+
+title:
+  enabled: true
+  main: "&#FFE066&l✦ CẢM ƠN ĐẠI GIA ✦"
+  sub: "&#72EFDD%player% &fvừa nạp &#80ED99%amount_short% &7• &#90E0EFBuff toàn server %duration%p!"
+  fade-in-ticks: 10
+  stay-ticks: 70
+  fade-out-ticks: 20
+
+sound:
+  enabled: true
+  # Tiếng rồng Ender kêu (có thể đổi sang entity.ender_dragon.death hoặc entity.ender_dragon.ambient)
+  key: "entity.ender_dragon.growl"
+  volume: 1.0
+  pitch: 1.0
+
+logging:
+  enabled: true
+  # Múi giờ Việt Nam (UTC+7) dùng chung cho cả ghi log và tính giờ /napthongbao
+  timezone: "Asia/Ho_Chi_Minh"
+  file: "history.log"
+
+messages:
+  prefix: "&#FFD166&l[&#F4A261&lSoraNap&#FFD166&l] &r"
+  no-permission: "&#FF6B6BBạn không có quyền sử dụng lệnh này! Chỉ Admin mới được phép thực hiện."
+  usage: "&#FFE066Cú pháp: &f/nap admin give <player> <số_tiền> &7| &f/napthongbao \"<nội dung>\" <time> <60s|10l> &7| &f/nap admin promo <start|stop|status>"
+  promo-usage: "&#FFE066Cú pháp: &f/nap admin promo start <+50%|x2> [2h|23:59|1d] &7| &f/nap admin promo stop &7| &f/nap admin promo status"
+  promo-invalid-rate: "&#FF6B6BMức ưu đãi không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE066+50%, 50%, x2, 1.5x"
+  promo-invalid-duration: "&#FF6B6BThời lượng không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE06630m, 2h, 23:59, 1d, forever"
+  promo-started-admin: "&#80ED99Đã bật ưu đãi nạp &#FFE066%promo_label% &8(&7Thời hạn: &f%promo_time%&8)&#80ED99!"
+  promo-stopped-admin: "&#FFD166Đã tắt sự kiện khuyến mãi nạp."
+  promo-status-active: "&#C77DFFKhuyến mãi nạp: &#FFE066&l%promo_label% &7(x%promo_multiplier%) &8| &fCòn lại: &#80ED99%promo_time%"
+  promo-status-inactive: "&7Hiện không có sự kiện khuyến mãi nạp nào đang diễn ra."
+  invalid-player: "&#FF6B6BTên người chơi không hợp lệ: &f%player%"
+  invalid-amount: "&#FF6B6BSố tiền không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE06650k, 100k, 50000, 1m"
+  amount-out-of-range: "&#FF6B6BSố tiền phải nằm trong khoảng &#FFE066%min% &#FF6B6Bđến &#FFE066%max%&#FF6B6B."
+  coin-zero: "&#FF6B6BSố tiền quá nhỏ để quy đổi thành ít nhất 1 Coin."
+  admin-success: "&#80ED99Đã nạp &#FFE066%amount_formatted% &8(&#FFD166+%coin% Coin%promo_note%&8) &#80ED99cho &#72EFDD%player% &#80ED99và kích hoạt buff toàn server!"
+  donor-private: "&#80ED99Cảm ơn bạn đã ủng hộ &#FFE066%amount_formatted%&#80ED99! Bạn đã nhận &#FFD166+%coin% Coin%promo_note% &#80ED99và tặng buff cho cả server."
+  broadcast:
+    - ""
+    - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    - "  &#FFE066&l✦ CẢM ƠN ĐẠI GIA ỦNG HỘ MÁY CHỦ ✦"
+    - "  &fNgười chơi &#72EFDD&l%player% &fvừa nạp &#80ED99&l%amount_short% &7(%amount_formatted%)"
+    - "  &#90E0EF&l⚡ BUFF TOÀN SERVER (%duration% phút): &f%effects%"
+    - "  &7Cảm ơn &#72EFDD%player% &7đã đồng hành cùng máy chủ!"
+    - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    - ""
+  player-info:
+    - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    - "  &#FFE066&l✦ TRẠNG THÁI NẠP & BUFF SERVER ✦"
+    - "  &fThông báo ưu đãi: %announce_info%"
+    - "  &fKhuyến mãi Coin: %promo_info%"
+    - "  &fBuff toàn server: %buff_info%"
+    - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  buff-ended: "&7Hiệu ứng Buff Nạp toàn server đã kết thúc."
+  reloaded: "&#80ED99Đã tải lại cấu hình SoraNap thành công!"
+  cleared: "&#FFD166Đã hủy sớm hiệu ứng Buff Nạp đang chạy trên toàn server."
+  status-active: "&#80ED99Buff Nạp đang chạy &8| &7Người nạp: &#72EFDD%donor% &8| &#90E0EF%effects% &8| &#80ED99Còn %time%"
+  status-inactive: "&7Hiện tại không có hiệu ứng Buff Nạp nào đang hoạt động."
+  admin-help:
+    - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    - "  &#FFE066&l✦ HƯỚNG DẪN QUẢN TRỊ SORANAP (ADMIN) ✦"
+    - "  &#80ED99/nap admin give <player> <số_tiền> &8- &fCộng Coin + Buff 15p &7(VD: 50k, 1m)"
+    - "  &#C77DFF/nap admin promo start <+50%|x2> [time] &8- &fBật tự nhân Coin &7(VD: 2h, 23:59)"
+    - "  &#C77DFF/nap admin promo stop|status &8- &fTắt hoặc xem khuyến mãi Coin"
+    - "  &#FF758F/napthongbao \"<nội dung>\" <time> <60s|10l> &8- &fThông báo chat giờ VN"
+    - "  &#FF758F/napthongbao help|status|stop &8- &fXem hướng dẫn / tắt thông báo chat"
+    - "  &#90E0EF/nap admin status &8- &fXem 3 hiệu ứng buff & thời gian còn lại"
+    - "  &#90E0EF/nap admin clear &8- &fHủy sớm buff toàn server"
+    - "  &#FFE066/nap admin reload &8- &fTải lại cấu hình config.yml"
+    - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
