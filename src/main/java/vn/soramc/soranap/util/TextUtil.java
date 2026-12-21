@@ -7,8 +7,8 @@ import java.util.Map;
 
 public final class TextUtil {
 
-    private static final LegacyComponentSerializer SERIALIZER = LegacyComponentSerializer.legacyAmpersand()
-            .toBuilder()
+    private static final LegacyComponentSerializer SERIALIZER = LegacyComponentSerializer.builder()
+            .character('&')
             .hexColors()
             .useUnusualXRepeatedCharacterHexFormat()
             .build();
@@ -29,7 +29,8 @@ public final class TextUtil {
         }
         String result = template;
         for (Map.Entry<String, String> entry : values.entrySet()) {
-            result = result.replace(entry.getKey(), entry.getValue());
+            String val = entry.getValue() == null ? "" : entry.getValue();
+            result = result.replace(entry.getKey(), val);
         }
         return result;
     }

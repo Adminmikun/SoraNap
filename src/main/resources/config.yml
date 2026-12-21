@@ -1,5 +1,5 @@
 # ============================================================
-# SoraNap v1.2.8 - Cấu hình nạp Coin, Thông Báo Ưu Đãi & Buff toàn server
+# SoraNap v1.3.1 - Cấu hình nạp Coin, Thông Báo Ưu Đãi & Buff toàn server
 # Hỗ trợ màu Legacy (&a, &6...) và màu Hex (&#RRGGBB) cho Java & Bedrock
 # Tương thích Paper / Purpur / Leaf 1.21+ -> 26.2+
 # ============================================================
@@ -13,10 +13,10 @@ currency:
   min-vnd: 1000
   max-vnd: 100000000
   # Danh sách lệnh console tự động chạy để cộng Coin cho người nạp
-  # - Nếu dùng PlayerPoints: "points give %player% %coin%"
+  # - Nếu dùng PlayerPoints: "p give %player% %coin%"
   # - Nếu dùng CoinsEngine:  "coinsengine give %player% coin %coin%"
   coin-commands:
-    - "points give %player% %coin%"
+    - "p give %player% %coin%"
 
 # ============================================================
 # Thông báo ưu đãi trên Chat (Giờ Việt Nam UTC+7)
