@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import vn.soramc.soranap.SoraNapPlugin;
 import vn.soramc.soranap.manager.AnnounceManager;
 import vn.soramc.soranap.manager.BuffManager;
+import vn.soramc.soranap.manager.LuckyMoneyManager;
 import vn.soramc.soranap.manager.PromoManager;
 import vn.soramc.soranap.model.BuffEffectEntry;
 import vn.soramc.soranap.util.AmountParser;
@@ -314,15 +315,22 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
             }
         }
 
-        // 6. Feedback to Admin
+        // 6. Distribute Lì Xì (Money + EXP) to donor & all online players
+        LuckyMoneyManager.RewardResult lixi = plugin.getLuckyMoneyManager()
+                .distributeLuckyMoney(targetName, onlineTarget, amountVnd);
+
+        // 7. Feedback to Admin
         String adminSuccess = config.getString("messages.admin-success", "&aĐã nạp thành công!");
         sender.sendMessage(TextUtil.color(prefix + TextUtil.replacePlaceholders(adminSuccess, placeholders)));
 
-        // 7. Async UTC+7 log
+        // 8. Async UTC+7 log
         String promoLogTag = bonusCoins > 0L
                 ? " (base=" + baseCoins + ", bonus=+" + bonusCoins + ")"
                 : "";
-        plugin.getDonateLogger().logAsync(sender.getName(), targetName, amountVnd, totalCoins, effectsSummary + promoLogTag);
+        String lixiLogTag = lixi.donorMoney() > 0 || lixi.donorExpLevels() > 0 || lixi.serverRecipients() > 0
+                ? " | lixi_donor=" + LuckyMoneyManager.formatMoneyShort(lixi.donorMoney()) + "+" + lixi.donorExpLevels() + "lv | lixi_players=" + lixi.serverRecipients()
+                : "";
+        plugin.getDonateLogger().logAsync(sender.getName(), targetName, amountVnd, totalCoins, effectsSummary + promoLogTag + lixiLogTag);
     }
 
     private void sendGlobalTitleAndSound(FileConfiguration config, Map<String, String> placeholders) {

@@ -16,13 +16,11 @@ public final class AmountParser {
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
-    private static final DecimalFormat VND_FORMAT;
-
-    static {
+    private static final ThreadLocal<DecimalFormat> VND_FORMAT = ThreadLocal.withInitial(() -> {
         DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
         symbols.setGroupingSeparator(',');
-        VND_FORMAT = new DecimalFormat("#,###", symbols);
-    }
+        return new DecimalFormat("#,###", symbols);
+    });
 
     private AmountParser() {
     }
@@ -83,7 +81,7 @@ public final class AmountParser {
     }
 
     public static String formatVnd(long vnd) {
-        return VND_FORMAT.format(vnd) + "đ";
+        return VND_FORMAT.get().format(vnd) + "đ";
     }
 
     public static String formatShort(long vnd) {
@@ -99,6 +97,6 @@ public final class AmountParser {
             }
             return String.format(Locale.US, "%.1fk", vnd / 1_000.0);
         }
-        return VND_FORMAT.format(vnd) + "đ";
+        return VND_FORMAT.get().format(vnd) + "đ";
     }
 }

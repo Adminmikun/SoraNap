@@ -51,8 +51,15 @@ public final class DonateLogger {
                 effectsSummary
         );
 
-        Path logPath = plugin.getDataFolder().toPath().resolve(fileName);
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> writeLine(logPath, line));
+        Path dataDir = plugin.getDataFolder().toPath().toAbsolutePath().normalize();
+        Path logPath = dataDir.resolve(fileName).normalize();
+        if (!logPath.startsWith(dataDir)) {
+            plugin.getLogger().warning("Đường dẫn logging.file không hợp lệ (ngoài thư mục plugin), dùng mặc định history.log.");
+            logPath = dataDir.resolve("history.log");
+        }
+
+        final Path targetPath = logPath;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> writeLine(targetPath, line));
     }
 
     private synchronized void writeLine(Path logPath, String line) {

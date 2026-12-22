@@ -9,6 +9,7 @@ import vn.soramc.soranap.hook.SoraNapExpansion;
 import vn.soramc.soranap.listener.PlayerBuffListener;
 import vn.soramc.soranap.manager.AnnounceManager;
 import vn.soramc.soranap.manager.BuffManager;
+import vn.soramc.soranap.manager.LuckyMoneyManager;
 import vn.soramc.soranap.manager.PromoManager;
 import vn.soramc.soranap.util.DonateLogger;
 
@@ -17,6 +18,7 @@ public final class SoraNapPlugin extends JavaPlugin {
     private BuffManager buffManager;
     private PromoManager promoManager;
     private AnnounceManager announceManager;
+    private LuckyMoneyManager luckyMoneyManager;
     private DonateLogger donateLogger;
 
     @Override
@@ -26,6 +28,7 @@ public final class SoraNapPlugin extends JavaPlugin {
         this.buffManager = new BuffManager(this);
         this.promoManager = new PromoManager(this);
         this.announceManager = new AnnounceManager(this);
+        this.luckyMoneyManager = new LuckyMoneyManager(this);
         this.donateLogger = new DonateLogger(this);
 
         NapCommand napCommand = new NapCommand(this);
@@ -89,6 +92,10 @@ public final class SoraNapPlugin extends JavaPlugin {
 
     public AnnounceManager getAnnounceManager() {
         return announceManager;
+    }
+
+    public LuckyMoneyManager getLuckyMoneyManager() {
+        return luckyMoneyManager;
     }
 
     public DonateLogger getDonateLogger() {

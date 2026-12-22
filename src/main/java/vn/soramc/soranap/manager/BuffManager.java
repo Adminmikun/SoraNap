@@ -2,7 +2,6 @@ package vn.soramc.soranap.manager;
 
 import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.registry.RegistryKey;
-import net.kyori.adventure.bossbar.BossBar;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
@@ -16,8 +15,8 @@ import vn.soramc.soranap.util.TextUtil;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -55,15 +54,8 @@ public final class BuffManager {
     private boolean reapplyOnJoin;
     private boolean reapplyOnRespawn;
 
-    private boolean bossBarEnabled;
-    private BossBar.Color bossBarColor;
-    private BossBar.Overlay bossBarOverlay;
-    private String bossBarTitleTemplate;
-
-    private BossBar bossBar;
     private BukkitTask countdownTask;
     private long remainingSeconds;
-    private long totalDurationSeconds;
     private String lastDonor = "";
 
     public BuffManager(SoraNapPlugin plugin) {
@@ -76,7 +68,7 @@ public final class BuffManager {
         this.buffEnabled = config.getBoolean("buff.enabled", true);
         this.durationMinutes = Math.max(1, config.getInt("buff.duration-minutes", 15));
         this.maxDurationMinutes = Math.max(this.durationMinutes, config.getInt("buff.max-duration-minutes", 60));
-        this.pickMode = config.getString("buff.pick-mode", "RANDOM").trim().toUpperCase(Locale.ROOT);
+        this.pickMode = config.getString("buff.pick-mode", "ALL").trim().toUpperCase(Locale.ROOT);
         this.pickCount = Math.max(1, config.getInt("buff.pick-count", 3));
         this.stackMode = config.getString("buff.stack-mode", "EXTEND").trim().toUpperCase(Locale.ROOT);
         this.ambient = config.getBoolean("buff.ambient", true);
@@ -92,28 +84,7 @@ public final class BuffManager {
             }
         }
 
-        this.bossBarEnabled = config.getBoolean("bossbar.enabled", true);
-        this.bossBarColor = parseBossBarColor(config.getString("bossbar.color", "YELLOW"));
-        this.bossBarOverlay = parseBossBarOverlay(config.getString("bossbar.overlay", "PROGRESS"));
-        this.bossBarTitleTemplate = config.getString(
-                "bossbar.title",
-                "&6✦ &eBuff Nạp từ &f%donor% &8| &b%effects% &8| &aCòn %time%"
-        );
-
         loadPool(config);
-
-        if (!bossBarEnabled && bossBar != null) {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                player.hideBossBar(bossBar);
-            }
-            bossBar = null;
-        } else if (bossBarEnabled && bossBar != null) {
-            bossBar.color(bossBarColor);
-            bossBar.overlay(bossBarOverlay);
-            updateBossBarDisplay();
-        } else if (bossBarEnabled && isActive()) {
-            ensureBossBarAndTask();
-        }
     }
 
     private void loadPool(FileConfiguration config) {
@@ -132,8 +103,8 @@ public final class BuffManager {
             }
             keyStr = LEGACY_EFFECT_ALIASES.getOrDefault(keyStr, keyStr);
 
-            NamespacedKey nsKey = NamespacedKey.minecraft(keyStr);
-            PotionEffectType type = registry.get(nsKey);
+            NamespacedKey nsKey = NamespacedKey.fromString(keyStr);
+            PotionEffectType type = nsKey != null ? registry.get(nsKey) : null;
             if (type == null) {
                 plugin.getLogger().warning("Không tìm thấy hiệu ứng hợp lệ trong config: " + rawEffect);
                 continue;
@@ -171,22 +142,33 @@ public final class BuffManager {
         List<BuffEffectEntry> selected = selectEffects();
         long addedSeconds = durationMinutes * 60L;
         long maxSeconds = maxDurationMinutes * 60L;
+        boolean wasActive = isActive();
+        List<BuffEffectEntry> previousEffects = new ArrayList<>(this.activeEffects);
 
-        if (isActive() && "EXTEND".equals(stackMode)) {
+        if (wasActive && "EXTEND".equals(stackMode)) {
             this.remainingSeconds = Math.min(maxSeconds, this.remainingSeconds + addedSeconds);
-            this.totalDurationSeconds = Math.max(this.totalDurationSeconds, this.remainingSeconds);
+            Map<PotionEffectType, BuffEffectEntry> merged = new LinkedHashMap<>();
+            for (BuffEffectEntry existing : previousEffects) {
+                merged.put(existing.type(), existing);
+            }
+            for (BuffEffectEntry next : selected) {
+                merged.put(next.type(), next);
+            }
+            this.activeEffects.clear();
+            this.activeEffects.addAll(merged.values());
         } else {
             this.remainingSeconds = addedSeconds;
-            this.totalDurationSeconds = addedSeconds;
+            if (wasActive) {
+                removeEffectsFromAllOnlinePlayers(previousEffects);
+            }
+            this.activeEffects.clear();
+            this.activeEffects.addAll(selected);
         }
 
         this.lastDonor = donorName;
-        this.activeEffects.clear();
-        this.activeEffects.addAll(selected);
-
         applyToAllOnlinePlayers();
-        ensureBossBarAndTask();
-        return List.copyOf(selected);
+        ensureCountdownTask();
+        return List.copyOf(this.activeEffects);
     }
 
     private List<BuffEffectEntry> selectEffects() {
@@ -210,12 +192,20 @@ public final class BuffManager {
         }
     }
 
+    private void removeEffectsFromAllOnlinePlayers(List<BuffEffectEntry> effects) {
+        if (effects.isEmpty()) {
+            return;
+        }
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            for (BuffEffectEntry entry : effects) {
+                player.removePotionEffect(entry.type());
+            }
+        }
+    }
+
     public void applyActiveBuffs(Player player) {
         if (!isActive() || player == null || !player.isOnline()) {
             return;
-        }
-        if (bossBarEnabled && bossBar != null) {
-            player.showBossBar(bossBar);
         }
         if (isWorldBlacklisted(player)) {
             return;
@@ -229,28 +219,20 @@ public final class BuffManager {
         }
     }
 
-    public void hideBossBar(Player player) {
-        if (bossBar != null && player != null) {
-            player.hideBossBar(bossBar);
+    public void handleWorldChange(Player player) {
+        if (!isActive() || player == null || !player.isOnline()) {
+            return;
+        }
+        if (isWorldBlacklisted(player)) {
+            for (BuffEffectEntry entry : activeEffects) {
+                player.removePotionEffect(entry.type());
+            }
+        } else {
+            applyActiveBuffs(player);
         }
     }
 
-    private void ensureBossBarAndTask() {
-        if (bossBarEnabled) {
-            if (bossBar == null) {
-                bossBar = BossBar.bossBar(
-                        TextUtil.color(buildBossBarTitle()),
-                        1.0f,
-                        bossBarColor,
-                        bossBarOverlay
-                );
-            }
-            updateBossBarDisplay();
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                player.showBossBar(bossBar);
-            }
-        }
-
+    private void ensureCountdownTask() {
         if (countdownTask == null || countdownTask.isCancelled()) {
             countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickCountdown, 20L, 20L);
         }
@@ -262,27 +244,6 @@ public final class BuffManager {
             return;
         }
         remainingSeconds--;
-        updateBossBarDisplay();
-    }
-
-    private void updateBossBarDisplay() {
-        if (!bossBarEnabled || bossBar == null) {
-            return;
-        }
-        float progress = totalDurationSeconds > 0
-                ? (float) remainingSeconds / (float) totalDurationSeconds
-                : 0.0f;
-        progress = Math.max(0.0f, Math.min(1.0f, progress));
-        bossBar.progress(progress);
-        bossBar.name(TextUtil.color(buildBossBarTitle()));
-    }
-
-    private String buildBossBarTitle() {
-        Map<String, String> placeholders = new HashMap<>();
-        placeholders.put("%donor%", lastDonor);
-        placeholders.put("%effects%", getActiveEffectsSummary());
-        placeholders.put("%time%", TextUtil.formatDuration(remainingSeconds));
-        return TextUtil.replacePlaceholders(bossBarTitleTemplate, placeholders);
     }
 
     private void finishBuff(boolean announceEnd) {
@@ -290,14 +251,7 @@ public final class BuffManager {
             countdownTask.cancel();
             countdownTask = null;
         }
-        if (bossBar != null) {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                player.hideBossBar(bossBar);
-            }
-            bossBar = null;
-        }
         remainingSeconds = 0L;
-        totalDurationSeconds = 0L;
         activeEffects.clear();
 
         if (announceEnd) {
@@ -312,11 +266,7 @@ public final class BuffManager {
     public void clearBuff() {
         List<BuffEffectEntry> toRemove = new ArrayList<>(activeEffects);
         finishBuff(false);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            for (BuffEffectEntry entry : toRemove) {
-                player.removePotionEffect(entry.type());
-            }
-        }
+        removeEffectsFromAllOnlinePlayers(toRemove);
     }
 
     public void shutdown() {
@@ -371,27 +321,5 @@ public final class BuffManager {
 
     private boolean isWorldBlacklisted(Player player) {
         return worldBlacklist.contains(player.getWorld().getName().toLowerCase(Locale.ROOT));
-    }
-
-    private BossBar.Color parseBossBarColor(String raw) {
-        if (raw == null) {
-            return BossBar.Color.YELLOW;
-        }
-        try {
-            return BossBar.Color.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return BossBar.Color.YELLOW;
-        }
-    }
-
-    private BossBar.Overlay parseBossBarOverlay(String raw) {
-        if (raw == null) {
-            return BossBar.Overlay.PROGRESS;
-        }
-        try {
-            return BossBar.Overlay.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return BossBar.Overlay.PROGRESS;
-        }
     }
 }

@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 public final class VnTimeParser {
 
     public static final ZoneId DEFAULT_VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final long MAX_RELATIVE_SECONDS = 365L * 86_400L; // 1 year cap to prevent overflow
 
     private static final DateTimeFormatter VN_DISPLAY_FMT = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
     private static final Pattern DURATION_PATTERN = Pattern.compile(
@@ -52,7 +53,7 @@ public final class VnTimeParser {
         if (s.matches("^[0-9]+$")) {
             try {
                 long sec = Long.parseLong(s);
-                return sec > 0L ? OptionalLong.of(sec) : OptionalLong.empty();
+                return sec > 0L && sec <= MAX_RELATIVE_SECONDS ? OptionalLong.of(sec) : OptionalLong.empty();
             } catch (NumberFormatException ex) {
                 return OptionalLong.empty();
             }
@@ -83,8 +84,15 @@ public final class VnTimeParser {
                 case "d", "ngay" -> 86400L;
                 default -> 0L;
             };
-            return factor > 0L ? OptionalLong.of(val * factor) : OptionalLong.empty();
-        } catch (NumberFormatException ex) {
+            if (factor <= 0L) {
+                return OptionalLong.empty();
+            }
+            long seconds = Math.multiplyExact(val, factor);
+            if (seconds <= 0L || seconds > MAX_RELATIVE_SECONDS) {
+                return OptionalLong.empty();
+            }
+            return OptionalLong.of(seconds);
+        } catch (NumberFormatException | ArithmeticException ex) {
             return OptionalLong.empty();
         }
     }
@@ -107,7 +115,12 @@ public final class VnTimeParser {
 
         OptionalLong relSec = parseRelativeDurationSeconds(s);
         if (relSec.isPresent()) {
-            return OptionalLong.of(System.currentTimeMillis() + relSec.getAsLong() * 1000L);
+            try {
+                long deltaMs = Math.multiplyExact(relSec.getAsLong(), 1000L);
+                return OptionalLong.of(Math.addExact(System.currentTimeMillis(), deltaMs));
+            } catch (ArithmeticException ex) {
+                return OptionalLong.empty();
+            }
         }
 
         ZonedDateTime nowVn = ZonedDateTime.now(zone);

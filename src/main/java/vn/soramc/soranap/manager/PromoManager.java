@@ -1,6 +1,5 @@
 package vn.soramc.soranap.manager;
 
-import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.title.Title;
@@ -33,16 +32,10 @@ public final class PromoManager {
     private double multiplier = 1.0;
     private String label = "";
     private long endEpochMillis = 0L; // 0 = unlimited until manually stopped
-    private long totalDurationMillis = 0L;
 
-    private boolean bossBarEnabled;
-    private BossBar.Color bossBarColor;
-    private BossBar.Overlay bossBarOverlay;
-    private String bossBarTitleTemplate;
     private boolean notifyOnJoin;
     private int autoAnnounceMinutes;
 
-    private BossBar promoBossBar;
     private BukkitTask tickTask;
     private BukkitTask announceTask;
 
@@ -55,24 +48,14 @@ public final class PromoManager {
 
     public void reloadConfigSettings() {
         FileConfiguration config = plugin.getConfig();
-        this.bossBarEnabled = config.getBoolean("promo.bossbar.enabled", true);
-        this.bossBarColor = parseColor(config.getString("promo.bossbar.color", "PINK"));
-        this.bossBarOverlay = parseOverlay(config.getString("promo.bossbar.overlay", "PROGRESS"));
-        this.bossBarTitleTemplate = config.getString(
-                "promo.bossbar.title",
-                "&d&l🔥 KHUYẾN MÃI NẠP &e&l%promo_label% &8| &fThời gian còn: &a%promo_time%"
-        );
         this.notifyOnJoin = config.getBoolean("promo.notify-on-join", true);
-        this.autoAnnounceMinutes = Math.max(0, config.getInt("promo.auto-announce-interval-minutes", 15));
+        this.autoAnnounceMinutes = Math.max(0, config.getInt("promo.auto-announce-interval-minutes", 0));
 
         if (active) {
-            restartTasksAndBossBar();
+            restartTasks();
         }
     }
 
-    /**
-     * Parses promo expressions such as "+50%", "50%", "x2", "2x", "1.5x", "x1.5".
-     */
     public static OptionalDouble parseMultiplier(String raw) {
         if (raw == null || raw.isBlank()) {
             return OptionalDouble.empty();
@@ -120,9 +103,6 @@ public final class PromoManager {
         return "+" + pct + "%";
     }
 
-    /**
-     * Parses durations like 30m, 30p, 2h, 1d, 60s. Returns 0 for unlimited ("forever", "vinhvien", "0").
-     */
     public static OptionalLong parseDurationSeconds(String raw) {
         if (raw == null || raw.isBlank()) {
             return OptionalLong.of(0L);
@@ -146,16 +126,12 @@ public final class PromoManager {
         this.active = true;
         this.multiplier = multiplier;
         this.label = displayLabel;
-        if (durationSeconds > 0) {
-            this.totalDurationMillis = durationSeconds * 1000L;
-            this.endEpochMillis = System.currentTimeMillis() + this.totalDurationMillis;
-        } else {
-            this.totalDurationMillis = 0L;
-            this.endEpochMillis = 0L;
-        }
+        this.endEpochMillis = durationSeconds > 0
+                ? System.currentTimeMillis() + (durationSeconds * 1000L)
+                : 0L;
 
         saveState();
-        restartTasksAndBossBar();
+        restartTasks();
         broadcastPromoStart();
     }
 
@@ -165,9 +141,8 @@ public final class PromoManager {
         this.multiplier = 1.0;
         this.label = "";
         this.endEpochMillis = 0L;
-        this.totalDurationMillis = 0L;
 
-        cancelTasksAndBossBar();
+        cancelTasks();
         saveState();
 
         if (announce && wasActive) {
@@ -223,52 +198,31 @@ public final class PromoManager {
         return TextUtil.formatDuration(getRemainingSeconds());
     }
 
-    public boolean isNotifyOnJoin() {
-        return notifyOnJoin;
-    }
-
     public void handlePlayerJoin(Player player) {
-        if (!isActive() || player == null || !player.isOnline()) {
+        if (!isActive() || !notifyOnJoin || player == null || !player.isOnline()) {
             return;
         }
-        if (bossBarEnabled && promoBossBar != null) {
-            player.showBossBar(promoBossBar);
-        }
-        if (notifyOnJoin) {
-            List<String> lines = plugin.getConfig().getStringList("promo.messages.join-notify");
-            Map<String, String> placeholders = buildPlaceholders();
-            for (String line : lines) {
-                player.sendMessage(TextUtil.color(TextUtil.replacePlaceholders(line, placeholders)));
-            }
-        }
-    }
-
-    public void hideBossBar(Player player) {
-        if (promoBossBar != null && player != null) {
-            player.hideBossBar(promoBossBar);
+        List<String> lines = plugin.getConfig().getStringList("promo.messages.join-notify");
+        Map<String, String> placeholders = buildPlaceholders();
+        for (String line : lines) {
+            player.sendMessage(TextUtil.color(TextUtil.replacePlaceholders(line, placeholders)));
         }
     }
 
     public void shutdown() {
-        cancelTasksAndBossBar();
+        cancelTasks();
     }
 
-    private void restartTasksAndBossBar() {
-        cancelTasksAndBossBar();
+    private void restartTasks() {
+        cancelTasks();
 
-        if (bossBarEnabled) {
-            promoBossBar = BossBar.bossBar(
-                    TextUtil.color(buildBossBarTitle()),
-                    computeBossBarProgress(),
-                    bossBarColor,
-                    bossBarOverlay
-            );
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                player.showBossBar(promoBossBar);
-            }
+        if (endEpochMillis > 0L) {
+            tickTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+                if (active && System.currentTimeMillis() >= endEpochMillis) {
+                    stopPromo(true);
+                }
+            }, 20L, 20L);
         }
-
-        tickTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickPromo, 20L, 20L);
 
         if (autoAnnounceMinutes > 0) {
             long intervalTicks = autoAnnounceMinutes * 60L * 20L;
@@ -276,7 +230,7 @@ public final class PromoManager {
         }
     }
 
-    private void cancelTasksAndBossBar() {
+    private void cancelTasks() {
         if (tickTask != null) {
             tickTask.cancel();
             tickTask = null;
@@ -285,40 +239,6 @@ public final class PromoManager {
             announceTask.cancel();
             announceTask = null;
         }
-        if (promoBossBar != null) {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                player.hideBossBar(promoBossBar);
-            }
-            promoBossBar = null;
-        }
-    }
-
-    private void tickPromo() {
-        if (!active) {
-            cancelTasksAndBossBar();
-            return;
-        }
-        if (endEpochMillis > 0L && System.currentTimeMillis() >= endEpochMillis) {
-            stopPromo(true);
-            return;
-        }
-        if (bossBarEnabled && promoBossBar != null) {
-            promoBossBar.progress(computeBossBarProgress());
-            promoBossBar.name(TextUtil.color(buildBossBarTitle()));
-        }
-    }
-
-    private float computeBossBarProgress() {
-        if (endEpochMillis <= 0L || totalDurationMillis <= 0L) {
-            return 1.0f;
-        }
-        long remainingMs = Math.max(0L, endEpochMillis - System.currentTimeMillis());
-        float progress = (float) remainingMs / (float) totalDurationMillis;
-        return Math.max(0.0f, Math.min(1.0f, progress));
-    }
-
-    private String buildBossBarTitle() {
-        return TextUtil.replacePlaceholders(bossBarTitleTemplate, buildPlaceholders());
     }
 
     private void broadcastPromoStart() {
@@ -330,7 +250,7 @@ public final class PromoManager {
         }
 
         Title title = null;
-        if (config.getBoolean("promo.title.enabled", true)) {
+        if (config.getBoolean("promo.title.enabled", false)) {
             String main = TextUtil.replacePlaceholders(config.getString("promo.title.main", ""), placeholders);
             String sub = TextUtil.replacePlaceholders(config.getString("promo.title.sub", ""), placeholders);
             title = Title.title(
@@ -341,7 +261,7 @@ public final class PromoManager {
         }
 
         Sound sound = null;
-        if (config.getBoolean("promo.sound.enabled", true)) {
+        if (config.getBoolean("promo.sound.enabled", false)) {
             String rawKey = config.getString("promo.sound.key", "ui.toast.challenge_complete").trim().toLowerCase(Locale.ROOT);
             if (!rawKey.contains(":")) {
                 rawKey = "minecraft:" + rawKey;
@@ -358,12 +278,14 @@ public final class PromoManager {
             }
         }
 
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            if (title != null) {
-                player.showTitle(title);
-            }
-            if (sound != null) {
-                player.playSound(sound);
+        if (title != null || sound != null) {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (title != null) {
+                    player.showTitle(title);
+                }
+                if (sound != null) {
+                    player.playSound(sound);
+                }
             }
         }
     }
@@ -391,8 +313,7 @@ public final class PromoManager {
             return;
         }
         YamlConfiguration state = YamlConfiguration.loadConfiguration(stateFile);
-        boolean savedActive = state.getBoolean("active", false);
-        if (!savedActive) {
+        if (!state.getBoolean("active", false)) {
             return;
         }
         long savedEnd = state.getLong("end-epoch-millis", 0L);
@@ -405,8 +326,7 @@ public final class PromoManager {
         this.multiplier = Math.max(1.01, state.getDouble("multiplier", 1.5));
         this.label = state.getString("label", formatLabel(null, this.multiplier));
         this.endEpochMillis = savedEnd;
-        this.totalDurationMillis = state.getLong("total-duration-millis", 0L);
-        restartTasksAndBossBar();
+        restartTasks();
         plugin.getLogger().info("Đã khôi phục sự kiện khuyến mãi nạp " + this.label + " (Còn: " + getFormattedTimeLeft() + ").");
     }
 
@@ -420,7 +340,6 @@ public final class PromoManager {
         state.set("multiplier", multiplier);
         state.set("label", label);
         state.set("end-epoch-millis", endEpochMillis);
-        state.set("total-duration-millis", totalDurationMillis);
         try {
             plugin.getDataFolder().mkdirs();
             state.save(stateFile);
@@ -437,24 +356,6 @@ public final class PromoManager {
                 state.save(stateFile);
             } catch (IOException ignored) {
             }
-        }
-    }
-
-    private BossBar.Color parseColor(String raw) {
-        if (raw == null) return BossBar.Color.PINK;
-        try {
-            return BossBar.Color.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return BossBar.Color.PINK;
-        }
-    }
-
-    private BossBar.Overlay parseOverlay(String raw) {
-        if (raw == null) return BossBar.Overlay.PROGRESS;
-        try {
-            return BossBar.Overlay.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return BossBar.Overlay.PROGRESS;
         }
     }
 }

@@ -1,5 +1,5 @@
 # ============================================================
-# SoraNap v1.3.1 - Cấu hình nạp Coin, Thông Báo Ưu Đãi & Buff toàn server
+# SoraNap v1.4.3 - Cấu hình nạp Coin, Thông Báo Ưu Đãi & Buff toàn server
 # Hỗ trợ màu Legacy (&a, &6...) và màu Hex (&#RRGGBB) cho Java & Bedrock
 # Tương thích Paper / Purpur / Leaf 1.21+ -> 26.2+
 # ============================================================
@@ -69,12 +69,6 @@ promo:
   auto-announce-interval-minutes: 0
   notify-on-join: true
 
-  bossbar:
-    enabled: false
-    color: PINK
-    overlay: PROGRESS
-    title: "&#C77DFF&l🔥 KHUYẾN MÃI NẠP &#FFE066&l%promo_label% &8| &fCòn: &#80ED99%promo_time%"
-
   title:
     enabled: false
     main: "&#C77DFF&l🔥 SỰ KIỆN KHUYẾN MÃI NẠP 🔥"
@@ -100,6 +94,42 @@ promo:
     join-notify:
       - "&#C77DFF&l[Khuyến Mãi] &fServer đang mở ưu đãi &#FFE066&l%promo_label% Coin &8(&#80ED99Còn %promo_time%&8)&f!"
     ended: "&7Sự kiện khuyến mãi nạp đã kết thúc."
+
+# ============================================================
+# Lì Xì Money & EXP ngẫu nhiên khi có người nạp (mọi người chỉ tính player online)
+# - Người nạp >= 50k: 1m - 10m Money + 20 - 80 Level EXP
+# - Người nạp <  50k: 1m - 5m Money  + 10 - 20 Level EXP
+# - Tất cả mọi người: 50k - 1m Money + 1 - 10 Level EXP
+# ============================================================
+lucky-money:
+  enabled: true
+  # Lệnh cộng Money của EssentialsX / Vault
+  money-command: "eco give %player% %money%"
+  # Mốc phân chia lì xì người nạp (VND)
+  high-tier-threshold-vnd: 50000
+  donor-high:
+    min-money: 1000000
+    max-money: 10000000
+    min-exp-levels: 20
+    max-exp-levels: 80
+  donor-low:
+    min-money: 1000000
+    max-money: 5000000
+    min-exp-levels: 10
+    max-exp-levels: 20
+  everyone:
+    enabled: true
+    # Đặt false nếu chỉ muốn phát EXP cho mọi người (không phát Money)
+    money-enabled: true
+    min-money: 50000
+    max-money: 1000000
+    min-exp-levels: 1
+    max-exp-levels: 10
+  messages:
+    donor-received: "&#FF4D6D&l🧧 Lì Xì Nạp: &#FFF1E6Bạn nhận được &#80ED99+%money% &#FFF1E6và &#FFE066+%exp% Level EXP&#FFF1E6!"
+    everyone-received: "&#FF4D6D&l🧧 Bạn đã được nhận lì xì của &#72EFDD&l%player%&#FF4D6D: &#80ED99+%money% &#FFF1E6và &#FFE066+%exp% Level EXP&#FFF1E6!"
+    everyone-received-exp-only: "&#FF4D6D&l🧧 Bạn đã được nhận lì xì của &#72EFDD&l%player%&#FF4D6D: &#FFE066+%exp% Level EXP&#FFF1E6!"
+    pending-exp-delivered: "&#FF4D6D&l🧧 Bạn vừa nhận bù &#FFE066+%exp% Level EXP &#FFF1E6từ Lì Xì Nạp lúc bạn offline!"
 
 buff:
   enabled: true
@@ -134,12 +164,6 @@ buff:
     - effect: "jump_boost"
       level: 2
       name: "Nhảy Cao II"
-
-bossbar:
-  enabled: true
-  color: YELLOW
-  overlay: PROGRESS
-  title: "&#FFD166✦ &#FFE066Buff Nạp từ &#72EFDD%donor% &8| &#90E0EF%effects% &8| &#80ED99Còn %time%"
 
 title:
   enabled: true
@@ -185,6 +209,7 @@ messages:
     - "  &#FFE066&l✦ CẢM ƠN ĐẠI GIA ỦNG HỘ MÁY CHỦ ✦"
     - "  &fNgười chơi &#72EFDD&l%player% &fvừa nạp &#80ED99&l%amount_short% &7(%amount_formatted%)"
     - "  &#90E0EF&l⚡ BUFF TOÀN SERVER (%duration% phút): &f%effects%"
+    - "  &#FF4D6D&l🧧 LÌ XÌ TOÀN SERVER: &fMọi người đều đã nhận Lì Xì từ &#72EFDD%player%&f!"
     - "  &7Cảm ơn &#72EFDD%player% &7đã đồng hành cùng máy chủ!"
     - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     - ""
@@ -208,7 +233,7 @@ messages:
     - "  &#C77DFF/nap admin promo stop|status &8- &fTắt hoặc xem khuyến mãi Coin"
     - "  &#FF758F/napthongbao \"<nội dung>\" <time> <60s|10l> &8- &fThông báo chat giờ VN"
     - "  &#FF758F/napthongbao help|status|stop &8- &fXem hướng dẫn / tắt thông báo chat"
-    - "  &#90E0EF/nap admin status &8- &fXem 3 hiệu ứng buff & thời gian còn lại"
+    - "  &#90E0EF/nap admin status &8- &fXem hiệu ứng buff & thời gian còn lại"
     - "  &#90E0EF/nap admin clear &8- &fHủy sớm buff toàn server"
     - "  &#FFE066/nap admin reload &8- &fTải lại cấu hình config.yml"
     - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

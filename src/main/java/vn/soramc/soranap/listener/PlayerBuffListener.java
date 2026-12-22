@@ -5,8 +5,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import vn.soramc.soranap.SoraNapPlugin;
 import vn.soramc.soranap.manager.AnnounceManager;
@@ -34,10 +34,15 @@ public final class PlayerBuffListener implements Listener {
             }, 5L);
         }
 
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (player.isOnline()) {
+                plugin.getLuckyMoneyManager().deliverPendingExpIfAny(player);
+            }
+        }, 20L);
+
         AnnounceManager announceManager = plugin.getAnnounceManager();
         PromoManager promoManager = plugin.getPromoManager();
         if (announceManager.isActive() || promoManager.isActive()) {
-            // Delay 3 seconds (60 ticks) so chat is not buried under login messages
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (!player.isOnline()) {
                     return;
@@ -66,9 +71,17 @@ public final class PlayerBuffListener implements Listener {
         }, 1L);
     }
 
-    @EventHandler
-    public void onPlayerQuit(PlayerQuitEvent event) {
-        plugin.getBuffManager().hideBossBar(event.getPlayer());
-        plugin.getPromoManager().hideBossBar(event.getPlayer());
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
+        BuffManager buffManager = plugin.getBuffManager();
+        if (!buffManager.isActive()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (player.isOnline()) {
+                buffManager.handleWorldChange(player);
+            }
+        }, 1L);
     }
 }
