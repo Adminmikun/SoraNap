@@ -27,11 +27,26 @@ public final class PromoManager {
 
     private final SoraNapPlugin plugin;
     private final File stateFile;
+    private final Object fileSaveLock = new Object();
+
+    private record PromoSnapshot(
+            boolean active,
+            double multiplier,
+            String label,
+            long endEpochMillis,
+            double baseConfigMultiplier
+    ) {
+        boolean isCurrentlyActive() {
+            return active && (endEpochMillis <= 0L || System.currentTimeMillis() < endEpochMillis);
+        }
+    }
 
     private boolean active;
     private double multiplier = 1.0;
     private String label = "";
     private long endEpochMillis = 0L; // 0 = unlimited until manually stopped
+    private double baseConfigMultiplier = 1.0;
+    private volatile PromoSnapshot snapshot = new PromoSnapshot(false, 1.0, "", 0L, 1.0);
 
     private boolean notifyOnJoin;
     private int autoAnnounceMinutes;
@@ -50,10 +65,22 @@ public final class PromoManager {
         FileConfiguration config = plugin.getConfig();
         this.notifyOnJoin = config.getBoolean("promo.notify-on-join", true);
         this.autoAnnounceMinutes = Math.max(0, config.getInt("promo.auto-announce-interval-minutes", 0));
+        this.baseConfigMultiplier = Math.max(0.01, config.getDouble("currency.bonus-multiplier", 1.0));
+        publishSnapshot();
 
         if (active) {
             restartTasks();
         }
+    }
+
+    private void publishSnapshot() {
+        this.snapshot = new PromoSnapshot(
+                this.active,
+                this.multiplier,
+                this.label == null ? "" : this.label,
+                this.endEpochMillis,
+                this.baseConfigMultiplier
+        );
     }
 
     public static OptionalDouble parseMultiplier(String raw) {
@@ -129,6 +156,7 @@ public final class PromoManager {
         this.endEpochMillis = durationSeconds > 0
                 ? System.currentTimeMillis() + (durationSeconds * 1000L)
                 : 0L;
+        publishSnapshot();
 
         saveState();
         restartTasks();
@@ -141,6 +169,7 @@ public final class PromoManager {
         this.multiplier = 1.0;
         this.label = "";
         this.endEpochMillis = 0L;
+        publishSnapshot();
 
         cancelTasks();
         saveState();
@@ -155,47 +184,45 @@ public final class PromoManager {
     }
 
     public double getEffectiveMultiplier() {
-        double baseConfigMult = Math.max(0.01, plugin.getConfig().getDouble("currency.bonus-multiplier", 1.0));
-        if (isActive()) {
-            return multiplier;
+        PromoSnapshot snap = this.snapshot;
+        if (snap.isCurrentlyActive()) {
+            return snap.multiplier();
         }
-        return baseConfigMult;
+        return snap.baseConfigMultiplier();
     }
 
     public boolean isActive() {
-        if (!active) {
-            return false;
-        }
-        if (endEpochMillis > 0L && System.currentTimeMillis() >= endEpochMillis) {
-            stopPromo(true);
-            return false;
-        }
-        return true;
+        return snapshot.isCurrentlyActive();
     }
 
     public double getMultiplier() {
-        return isActive() ? multiplier : 1.0;
+        PromoSnapshot snap = this.snapshot;
+        return snap.isCurrentlyActive() ? snap.multiplier() : 1.0;
     }
 
     public String getLabel() {
-        return isActive() ? label : "";
+        PromoSnapshot snap = this.snapshot;
+        return snap.isCurrentlyActive() ? snap.label() : "";
     }
 
     public long getRemainingSeconds() {
-        if (!isActive() || endEpochMillis <= 0L) {
+        PromoSnapshot snap = this.snapshot;
+        if (!snap.isCurrentlyActive() || snap.endEpochMillis() <= 0L) {
             return 0L;
         }
-        return Math.max(0L, (endEpochMillis - System.currentTimeMillis()) / 1000L);
+        return Math.max(0L, (snap.endEpochMillis() - System.currentTimeMillis()) / 1000L);
     }
 
     public String getFormattedTimeLeft() {
-        if (!isActive()) {
+        PromoSnapshot snap = this.snapshot;
+        if (!snap.isCurrentlyActive()) {
             return "Không có";
         }
-        if (endEpochMillis <= 0L) {
+        if (snap.endEpochMillis() <= 0L) {
             return "Đến khi tắt";
         }
-        return TextUtil.formatDuration(getRemainingSeconds());
+        long sec = Math.max(0L, (snap.endEpochMillis() - System.currentTimeMillis()) / 1000L);
+        return TextUtil.formatDuration(sec);
     }
 
     public void handlePlayerJoin(Player player) {
@@ -326,29 +353,46 @@ public final class PromoManager {
         this.multiplier = Math.max(1.01, state.getDouble("multiplier", 1.5));
         this.label = state.getString("label", formatLabel(null, this.multiplier));
         this.endEpochMillis = savedEnd;
+        publishSnapshot();
         restartTasks();
         plugin.getLogger().info("Đã khôi phục sự kiện khuyến mãi nạp " + this.label + " (Còn: " + getFormattedTimeLeft() + ").");
     }
 
     private void saveState() {
-        if (!active) {
-            saveClearedState();
-            return;
-        }
-        YamlConfiguration state = new YamlConfiguration();
-        state.set("active", true);
-        state.set("multiplier", multiplier);
-        state.set("label", label);
-        state.set("end-epoch-millis", endEpochMillis);
-        try {
-            plugin.getDataFolder().mkdirs();
-            state.save(stateFile);
-        } catch (IOException ex) {
-            plugin.getLogger().log(Level.WARNING, "Không thể lưu promo-state.yml", ex);
-        }
+        final boolean snapActive = this.active;
+        final double snapMult = this.multiplier;
+        final String snapLabel = this.label;
+        final long snapEnd = this.endEpochMillis;
+        Runnable ioTask = () -> {
+            synchronized (fileSaveLock) {
+                if (!snapActive) {
+                    saveClearedStateSync();
+                    return;
+                }
+                YamlConfiguration state = new YamlConfiguration();
+                state.set("active", true);
+                state.set("multiplier", snapMult);
+                state.set("label", snapLabel);
+                state.set("end-epoch-millis", snapEnd);
+                try {
+                    SoraNapPlugin.saveYamlAtomic(stateFile, state);
+                } catch (IOException ex) {
+                    plugin.getLogger().log(Level.WARNING, "Không thể lưu promo-state.yml", ex);
+                }
+            }
+        };
+        plugin.submitIo(ioTask);
     }
 
     private void saveClearedState() {
+        plugin.submitIo(() -> {
+            synchronized (fileSaveLock) {
+                saveClearedStateSync();
+            }
+        });
+    }
+
+    private void saveClearedStateSync() {
         if (stateFile.exists() && !stateFile.delete()) {
             YamlConfiguration state = new YamlConfiguration();
             state.set("active", false);

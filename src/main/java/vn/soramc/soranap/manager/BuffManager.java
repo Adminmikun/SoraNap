@@ -25,19 +25,23 @@ import java.util.stream.Collectors;
 
 public final class BuffManager {
 
-    private static final Map<String, String> LEGACY_EFFECT_ALIASES = Map.of(
-            "jump", "jump_boost",
-            "damage_resistance", "resistance",
-            "fast_digging", "haste",
-            "increase_damage", "strength",
-            "slow", "slowness",
-            "slow_digging", "mining_fatigue",
-            "heal", "instant_health",
-            "harm", "instant_damage",
-            "confusion", "nausea"
+    private static final Map<String, String> LEGACY_EFFECT_ALIASES = Map.ofEntries(
+            Map.entry("jump", "jump_boost"),
+            Map.entry("damage_resistance", "resistance"),
+            Map.entry("fast_digging", "haste"),
+            Map.entry("increase_damage", "strength"),
+            Map.entry("slow", "slowness"),
+            Map.entry("slow_digging", "mining_fatigue"),
+            Map.entry("heal", "instant_health"),
+            Map.entry("harm", "instant_damage"),
+            Map.entry("confusion", "nausea"),
+            Map.entry("hero_village", "hero_of_the_village"),
+            Map.entry("village_hero", "hero_of_the_village"),
+            Map.entry("hero", "hero_of_the_village")
     );
 
     private final SoraNapPlugin plugin;
+    private final List<BuffEffectEntry> alwaysEffects = new ArrayList<>();
     private final List<BuffEffectEntry> pool = new ArrayList<>();
     private final List<BuffEffectEntry> activeEffects = new ArrayList<>();
     private final Set<String> worldBlacklist = new HashSet<>();
@@ -54,9 +58,13 @@ public final class BuffManager {
     private boolean reapplyOnJoin;
     private boolean reapplyOnRespawn;
 
+    private record BuffSnapshot(boolean active, long remainingSeconds, String lastDonor, String effectsSummary) {
+    }
+
     private BukkitTask countdownTask;
     private long remainingSeconds;
     private String lastDonor = "";
+    private volatile BuffSnapshot snapshot = new BuffSnapshot(false, 0L, "", "Không có");
 
     public BuffManager(SoraNapPlugin plugin) {
         this.plugin = plugin;
@@ -66,9 +74,9 @@ public final class BuffManager {
     public void reload() {
         FileConfiguration config = plugin.getConfig();
         this.buffEnabled = config.getBoolean("buff.enabled", true);
-        this.durationMinutes = Math.max(1, config.getInt("buff.duration-minutes", 15));
-        this.maxDurationMinutes = Math.max(this.durationMinutes, config.getInt("buff.max-duration-minutes", 60));
-        this.pickMode = config.getString("buff.pick-mode", "ALL").trim().toUpperCase(Locale.ROOT);
+        this.durationMinutes = Math.max(1, config.getInt("buff.duration-minutes", 30));
+        this.maxDurationMinutes = Math.max(this.durationMinutes, config.getInt("buff.max-duration-minutes", 120));
+        this.pickMode = config.getString("buff.pick-mode", "RANDOM").trim().toUpperCase(Locale.ROOT);
         this.pickCount = Math.max(1, config.getInt("buff.pick-count", 3));
         this.stackMode = config.getString("buff.stack-mode", "EXTEND").trim().toUpperCase(Locale.ROOT);
         this.ambient = config.getBoolean("buff.ambient", true);
@@ -84,14 +92,28 @@ public final class BuffManager {
             }
         }
 
-        loadPool(config);
+        loadEffectList(config, "buff.always-effects", alwaysEffects, false);
+        loadEffectList(config, "buff.pool", pool, true);
+
+        if (!this.buffEnabled && isActive()) {
+            clearBuff();
+            return;
+        }
+
+        if (this.remainingSeconds > 0L) {
+            long maxSec = this.maxDurationMinutes * 60L;
+            if (this.remainingSeconds > maxSec) {
+                this.remainingSeconds = maxSec;
+            }
+            publishSnapshot();
+        }
     }
 
-    private void loadPool(FileConfiguration config) {
-        pool.clear();
+    private void loadEffectList(FileConfiguration config, String path, List<BuffEffectEntry> target, boolean warnIfEmpty) {
+        target.clear();
         Registry<PotionEffectType> registry = RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT);
 
-        List<Map<?, ?>> rawList = config.getMapList("buff.pool");
+        List<Map<?, ?>> rawList = config.getMapList(path);
         for (Map<?, ?> entryMap : rawList) {
             Object rawEffect = entryMap.get("effect");
             if (rawEffect == null) {
@@ -106,7 +128,7 @@ public final class BuffManager {
             NamespacedKey nsKey = NamespacedKey.fromString(keyStr);
             PotionEffectType type = nsKey != null ? registry.get(nsKey) : null;
             if (type == null) {
-                plugin.getLogger().warning("Không tìm thấy hiệu ứng hợp lệ trong config: " + rawEffect);
+                plugin.getLogger().warning("Không tìm thấy hiệu ứng hợp lệ trong " + path + ": " + rawEffect);
                 continue;
             }
 
@@ -126,20 +148,19 @@ public final class BuffManager {
                     ? entryMap.get("name").toString().trim()
                     : keyStr + " " + level;
 
-            pool.add(new BuffEffectEntry(keyStr, type, level, displayName));
+            target.add(new BuffEffectEntry(keyStr, type, level, displayName));
         }
 
-        if (pool.isEmpty()) {
-            plugin.getLogger().warning("Danh sách buff.pool trong config.yml đang trống hoặc không hợp lệ!");
+        if (warnIfEmpty && target.isEmpty() && alwaysEffects.isEmpty()) {
+            plugin.getLogger().warning("Danh sách " + path + " trong config.yml đang trống hoặc không hợp lệ!");
         }
     }
 
     public List<BuffEffectEntry> triggerBuff(String donorName) {
-        if (!buffEnabled || pool.isEmpty()) {
+        if (!buffEnabled || (alwaysEffects.isEmpty() && pool.isEmpty())) {
             return Collections.emptyList();
         }
 
-        List<BuffEffectEntry> selected = selectEffects();
         long addedSeconds = durationMinutes * 60L;
         long maxSeconds = maxDurationMinutes * 60L;
         boolean wasActive = isActive();
@@ -148,11 +169,18 @@ public final class BuffManager {
         if (wasActive && "EXTEND".equals(stackMode)) {
             this.remainingSeconds = Math.min(maxSeconds, this.remainingSeconds + addedSeconds);
             Map<PotionEffectType, BuffEffectEntry> merged = new LinkedHashMap<>();
-            for (BuffEffectEntry existing : previousEffects) {
-                merged.put(existing.type(), existing);
+            // 1. Always-on effects first (e.g., Hero of the Village)
+            for (BuffEffectEntry guaranteed : alwaysEffects) {
+                merged.put(guaranteed.type(), guaranteed);
             }
-            for (BuffEffectEntry next : selected) {
-                merged.put(next.type(), next);
+            // 2. Keep previously active effects
+            for (BuffEffectEntry existing : previousEffects) {
+                merged.putIfAbsent(existing.type(), existing);
+            }
+            // 3. Pick additional random effects, prioritizing ones not yet active (never downgrade higher levels)
+            List<BuffEffectEntry> additional = selectAdditionalEffects(merged.keySet());
+            for (BuffEffectEntry next : additional) {
+                merged.merge(next.type(), next, (oldVal, newVal) -> newVal.level() > oldVal.level() ? newVal : oldVal);
             }
             this.activeEffects.clear();
             this.activeEffects.addAll(merged.values());
@@ -161,23 +189,62 @@ public final class BuffManager {
             if (wasActive) {
                 removeEffectsFromAllOnlinePlayers(previousEffects);
             }
+            Map<PotionEffectType, BuffEffectEntry> fresh = new LinkedHashMap<>();
+            for (BuffEffectEntry guaranteed : alwaysEffects) {
+                fresh.put(guaranteed.type(), guaranteed);
+            }
+            for (BuffEffectEntry next : selectAdditionalEffects(fresh.keySet())) {
+                fresh.merge(next.type(), next, (oldVal, newVal) -> newVal.level() > oldVal.level() ? newVal : oldVal);
+            }
             this.activeEffects.clear();
-            this.activeEffects.addAll(selected);
+            this.activeEffects.addAll(fresh.values());
         }
 
         this.lastDonor = donorName;
+        publishSnapshot();
         applyToAllOnlinePlayers();
         ensureCountdownTask();
         return List.copyOf(this.activeEffects);
     }
 
-    private List<BuffEffectEntry> selectEffects() {
-        if ("ALL".equals(pickMode) || pickCount >= pool.size()) {
+    private List<BuffEffectEntry> selectAdditionalEffects(Set<PotionEffectType> alreadyActive) {
+        if (pool.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if ("ALL".equals(pickMode)) {
             return new ArrayList<>(pool);
         }
-        List<BuffEffectEntry> shuffled = new ArrayList<>(pool);
-        Collections.shuffle(shuffled);
-        return new ArrayList<>(shuffled.subList(0, pickCount));
+
+        // Prioritize picking random effects that are not already active
+        List<BuffEffectEntry> unpicked = new ArrayList<>();
+        List<BuffEffectEntry> alreadyPicked = new ArrayList<>();
+        for (BuffEffectEntry entry : pool) {
+            if (alreadyActive.contains(entry.type())) {
+                alreadyPicked.add(entry);
+            } else {
+                unpicked.add(entry);
+            }
+        }
+
+        Collections.shuffle(unpicked);
+        List<BuffEffectEntry> chosen = new ArrayList<>();
+        int count = Math.min(pickCount, pool.size());
+        for (BuffEffectEntry entry : unpicked) {
+            if (chosen.size() >= count) {
+                break;
+            }
+            chosen.add(entry);
+        }
+        if (chosen.size() < count) {
+            Collections.shuffle(alreadyPicked);
+            for (BuffEffectEntry entry : alreadyPicked) {
+                if (chosen.size() >= count) {
+                    break;
+                }
+                chosen.add(entry);
+            }
+        }
+        return chosen;
     }
 
     private void applyToAllOnlinePlayers() {
@@ -244,6 +311,7 @@ public final class BuffManager {
             return;
         }
         remainingSeconds--;
+        publishSnapshot();
     }
 
     private void finishBuff(boolean announceEnd) {
@@ -253,6 +321,7 @@ public final class BuffManager {
         }
         remainingSeconds = 0L;
         activeEffects.clear();
+        publishSnapshot();
 
         if (announceEnd) {
             String endedMsg = plugin.getConfig().getString("messages.buff-ended", "");
@@ -273,8 +342,16 @@ public final class BuffManager {
         finishBuff(false);
     }
 
+    private void publishSnapshot() {
+        boolean isNowActive = remainingSeconds > 0L && !activeEffects.isEmpty();
+        String summary = activeEffects.isEmpty()
+                ? "Không có"
+                : activeEffects.stream().map(BuffEffectEntry::displayName).collect(Collectors.joining(", "));
+        this.snapshot = new BuffSnapshot(isNowActive, Math.max(0L, remainingSeconds), lastDonor == null ? "" : lastDonor, summary);
+    }
+
     public boolean isActive() {
-        return remainingSeconds > 0L && !activeEffects.isEmpty();
+        return snapshot.active();
     }
 
     public boolean isBuffEnabled() {
@@ -290,7 +367,7 @@ public final class BuffManager {
     }
 
     public long getRemainingSeconds() {
-        return remainingSeconds;
+        return snapshot.remainingSeconds();
     }
 
     public int getDurationMinutes() {
@@ -298,16 +375,11 @@ public final class BuffManager {
     }
 
     public String getLastDonor() {
-        return lastDonor;
+        return snapshot.lastDonor();
     }
 
     public String getActiveEffectsSummary() {
-        if (activeEffects.isEmpty()) {
-            return "Không có";
-        }
-        return activeEffects.stream()
-                .map(BuffEffectEntry::displayName)
-                .collect(Collectors.joining(", "));
+        return snapshot.effectsSummary();
     }
 
     public String formatEffectsSummary(List<BuffEffectEntry> entries) {

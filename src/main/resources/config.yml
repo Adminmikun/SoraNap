@@ -1,5 +1,5 @@
 # ============================================================
-# SoraNap v1.4.3 - Cấu hình nạp Coin, Thông Báo Ưu Đãi & Buff toàn server
+# SoraNap v2.0.1 - Tích hợp SoraCoin, Buff 30p (Hero of the Village + Random) & Lì Xì
 # Hỗ trợ màu Legacy (&a, &6...) và màu Hex (&#RRGGBB) cho Java & Bedrock
 # Tương thích Paper / Purpur / Leaf 1.21+ -> 26.2+
 # ============================================================
@@ -12,20 +12,44 @@ currency:
   # Giới hạn số tiền nạp tối thiểu / tối đa mỗi lệnh (tránh gõ nhầm)
   min-vnd: 1000
   max-vnd: 100000000
-  # Danh sách lệnh console tự động chạy để cộng Coin cho người nạp
-  # - Nếu dùng PlayerPoints: "p give %player% %coin%"
-  # - Nếu dùng CoinsEngine:  "coinsengine give %player% coin %coin%"
+  # Danh sách lệnh console tự động chạy để cộng Coin cho người nạp khi dùng /nap admin give
+  # - Dùng chung SoraCoin (mặc định): "coin give %player% %coin% --deposit"
+  # - Nếu dùng PlayerPoints:          "p give %player% %coin%"
   coin-commands:
-    - "p give %player% %coin%"
+    - "coin give %player% %coin% --deposit"
+
+# ============================================================
+# Tự động bắt lệnh cộng Coin từ SoraCoin / PlayerPoints
+# - Mỗi khi có coin cộng vào tài khoản member (từ console, bot, admin) sẽ tự thông báo + buff + lì xì
+# - CHẶN TUYỆT ĐỐI lệnh pay / chuyển coin giữa người chơi với nhau để tránh bug dupe
+# - Khi cài chung SoraCoin v1.0.1+, SoraNap tự động nhận sự kiện SoraCoinDepositEvent (không cần thêm lệnh trigger vào SoraCoin/config.yml)
+# ============================================================
+soracoin-hook:
+  enabled: true
+  # Khi cài chung SoraCoin v1.0.1+, SoraNap tự động liên kết trực tiếp qua SoraCoinDepositEvent & SoraCoinAPI
+  # (chỉ kích hoạt SAU KHI SQLite commit thành công, tự chống broadcast trùng và hỗ trợ --silent).
+  # Danh sách lệnh dưới đây chỉ dùng cho chế độ fallback (nếu dùng PlayerPoints thì tự thêm "p", "points", "playerpoints")
+  watch-commands:
+    - "coin"
+    - "soracoin"
+  # Chỉ kích hoạt khi là lệnh cộng coin (mọi lệnh pay/chuyen/transfer/take/set/add đều bị chặn cứng)
+  give-subcommands:
+    - "give"
+  # Bỏ qua nếu lệnh có cờ im lặng (Admin muốn cộng ngầm không báo server)
+  ignore-flags:
+    - "--silent"
+    - "--nobroadcast"
+  # Số coin tối thiểu để kích hoạt thông báo
+  min-coins-to-trigger: 1
+  # Thời gian chống kích hoạt trùng cho cùng 1 người chơi (mili-giây)
+  dedup-cooldown-ms: 2000
 
 # ============================================================
 # Thông báo ưu đãi trên Chat (Giờ Việt Nam UTC+7)
 # Cú pháp: /napthongbao "<nội dung>" <time> <60s|10|10l>
 # ============================================================
 announce:
-  # Chu kỳ nhắc lại mặc định (GIÂY) khi Admin không nhập tham số thứ 3
   interval-seconds: 300
-  # Tự động gửi thông báo trong chat cho người chơi mới vào server
   notify-on-join: true
   messages:
     usage: "&#FFE066Cú pháp: &f/napthongbao \"<nội dung>\" <time> <60s|10l> &7(VD: /napthongbao \"Đang x2 nạp!\" 23:59 10l) &#FFE066hoặc &f/napthongbao <stop|status>"
@@ -54,10 +78,10 @@ announce:
       - "&#FF758F&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
       - "  &#FF758F&l📢 &#FFE066&lHƯỚNG DẪN LỆNH /NAPTHONGBAO (GIỜ VN UTC+7)"
       - "  &#FFE066/napthongbao \"<nội dung>\" <time> <60s|10l>"
-      - "  &7• Lặp theo giây: &f/napthongbao \"Ưu đãi +50% Coin!\" 2h 60s"
+      - "  &7• Lặp theo giây/phút: &f/napthongbao \"Ưu đãi +50% Coin!\" 2h 20m"
       - "  &7• Lặp theo số lần: &f/napthongbao \"X2 nạp hôm nay!\" 23:59 10l"
-      - "  &7• Theo ngày giờ VN: &f/napthongbao \"X2 cuối tuần!\" 25/12 23:59 10"
-      - "  &#FFE066/napthongbao interval <giây> &8- &fĐổi chu kỳ nhắc lại"
+      - "  &7• Theo ngày giờ VN: &f/napthongbao \"X2 cuối tuần!\" 25/12 23:59 20m"
+      - "  &#FFE066/napthongbao interval <giây|phút> &8- &fĐổi chu kỳ nhắc lại"
       - "  &#FFE066/napthongbao status &8- &fXem thông báo đang chạy"
       - "  &#FFE066/napthongbao stop &8- &fTắt thông báo ưu đãi"
       - "&#FF758F&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -99,13 +123,11 @@ promo:
 # Lì Xì Money & EXP ngẫu nhiên khi có người nạp (mọi người chỉ tính player online)
 # - Người nạp >= 50k: 1m - 10m Money + 20 - 80 Level EXP
 # - Người nạp <  50k: 1m - 5m Money  + 10 - 20 Level EXP
-# - Tất cả mọi người: 50k - 1m Money + 1 - 10 Level EXP
+# - Tất cả mọi người online: 50k - 1m Money + 1 - 10 Level EXP
 # ============================================================
 lucky-money:
   enabled: true
-  # Lệnh cộng Money của EssentialsX / Vault
   money-command: "eco give %player% %money%"
-  # Mốc phân chia lì xì người nạp (VND)
   high-tier-threshold-vnd: 50000
   donor-high:
     min-money: 1000000
@@ -119,7 +141,6 @@ lucky-money:
     max-exp-levels: 20
   everyone:
     enabled: true
-    # Đặt false nếu chỉ muốn phát EXP cho mọi người (không phát Money)
     money-enabled: true
     min-money: 50000
     max-money: 1000000
@@ -131,13 +152,21 @@ lucky-money:
     everyone-received-exp-only: "&#FF4D6D&l🧧 Bạn đã được nhận lì xì của &#72EFDD&l%player%&#FF4D6D: &#FFE066+%exp% Level EXP&#FFF1E6!"
     pending-exp-delivered: "&#FF4D6D&l🧧 Bạn vừa nhận bù &#FFE066+%exp% Level EXP &#FFF1E6từ Lì Xì Nạp lúc bạn offline!"
 
+# ============================================================
+# Buff toàn server 30 phút
+# - always-effects: Luôn phát mặc định mỗi khi có người nạp (Người Hùng Dân Làng)
+# - pool: Phát ngẫu nhiên thêm pick-count hiệu ứng mới mỗi lần có người nạp
+# ============================================================
 buff:
   enabled: true
-  duration-minutes: 15
-  pick-mode: ALL
+  duration-minutes: 30
+  # RANDOM: luôn có always-effects + bốc ngẫu nhiên thêm pick-count hiệu ứng từ pool
+  # ALL: phát tất cả always-effects + toàn bộ pool
+  pick-mode: RANDOM
   pick-count: 3
+  # EXTEND: cộng dồn thời gian (tối đa max-duration-minutes) và random thêm hiệu ứng mới chưa có
   stack-mode: EXTEND
-  max-duration-minutes: 60
+  max-duration-minutes: 120
 
   ambient: true
   particles: false
@@ -148,6 +177,13 @@ buff:
 
   world-blacklist: []
 
+  # Hiệu ứng mặc định luôn có sẵn khi có người nạp
+  always-effects:
+    - effect: "hero_of_the_village"
+      level: 1
+      name: "Người Hùng Dân Làng I"
+
+  # Kho hiệu ứng sẽ được random thêm mỗi lần có người nạp
   pool:
     - effect: "speed"
       level: 2
@@ -164,6 +200,24 @@ buff:
     - effect: "jump_boost"
       level: 2
       name: "Nhảy Cao II"
+    - effect: "haste"
+      level: 2
+      name: "Đào Nhanh II"
+    - effect: "strength"
+      level: 1
+      name: "Sức Mạnh I"
+    - effect: "resistance"
+      level: 1
+      name: "Kháng Sát Thương I"
+    - effect: "night_vision"
+      level: 1
+      name: "Nhìn Đêm I"
+    - effect: "fire_resistance"
+      level: 1
+      name: "Kháng Lửa I"
+    - effect: "saturation"
+      level: 1
+      name: "No Bụng I"
 
 title:
   enabled: true
@@ -175,21 +229,19 @@ title:
 
 sound:
   enabled: true
-  # Tiếng rồng Ender kêu (có thể đổi sang entity.ender_dragon.death hoặc entity.ender_dragon.ambient)
   key: "entity.ender_dragon.growl"
   volume: 1.0
   pitch: 1.0
 
 logging:
   enabled: true
-  # Múi giờ Việt Nam (UTC+7) dùng chung cho cả ghi log và tính giờ /napthongbao
   timezone: "Asia/Ho_Chi_Minh"
   file: "history.log"
 
 messages:
   prefix: "&#FFD166&l[&#F4A261&lSoraNap&#FFD166&l] &r"
   no-permission: "&#FF6B6BBạn không có quyền sử dụng lệnh này! Chỉ Admin mới được phép thực hiện."
-  usage: "&#FFE066Cú pháp: &f/nap admin give <player> <số_tiền> &7| &f/napthongbao \"<nội dung>\" <time> <60s|10l> &7| &f/nap admin promo <start|stop|status>"
+  usage: "&#FFE066Cú pháp: &f/nap admin give|trigger <player> <số_tiền> &7| &f/napthongbao \"<nội dung>\" <time> <60s|10l> &7| &f/nap admin promo <start|stop|status>"
   promo-usage: "&#FFE066Cú pháp: &f/nap admin promo start <+50%|x2> [2h|23:59|1d] &7| &f/nap admin promo stop &7| &f/nap admin promo status"
   promo-invalid-rate: "&#FF6B6BMức ưu đãi không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE066+50%, 50%, x2, 1.5x"
   promo-invalid-duration: "&#FF6B6BThời lượng không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE06630m, 2h, 23:59, 1d, forever"
@@ -201,15 +253,17 @@ messages:
   invalid-amount: "&#FF6B6BSố tiền không hợp lệ: &f%input%&#FF6B6B. Ví dụ: &#FFE06650k, 100k, 50000, 1m"
   amount-out-of-range: "&#FF6B6BSố tiền phải nằm trong khoảng &#FFE066%min% &#FF6B6Bđến &#FFE066%max%&#FF6B6B."
   coin-zero: "&#FF6B6BSố tiền quá nhỏ để quy đổi thành ít nhất 1 Coin."
-  admin-success: "&#80ED99Đã nạp &#FFE066%amount_formatted% &8(&#FFD166+%coin% Coin%promo_note%&8) &#80ED99cho &#72EFDD%player% &#80ED99và kích hoạt buff toàn server!"
-  donor-private: "&#80ED99Cảm ơn bạn đã ủng hộ &#FFE066%amount_formatted%&#80ED99! Bạn đã nhận &#FFD166+%coin% Coin%promo_note% &#80ED99và tặng buff cho cả server."
+  coin-credit-failed: "&#FF6B6BKhông thể cộng Sora Coin cho &f%player% &#FF6B6B(Lý do: &#FFE066%error%&#FF6B6B). Đã hủy phát Buff & Lì Xì."
+  admin-success: "&#80ED99Đã nạp &#FFE066%amount_formatted% &8(&#FFD166+%coin% Coin%promo_note%&8) &#80ED99cho &#72EFDD%player% &#80ED99và kích hoạt buff 30p!"
+  admin-trigger-success: "&#80ED99Đã kích hoạt thông báo, buff 30p & lì xì cho &#72EFDD%player% &8(&#FFE066%amount_formatted%&8) &#80ED99(không cộng trùng Coin)."
+  donor-private: "&#80ED99Cảm ơn bạn đã ủng hộ &#FFE066%amount_formatted%&#80ED99! Bạn đã nhận &#FFD166+%coin% Coin%promo_note% &#80ED99và tặng buff 30p cho cả server."
   broadcast:
     - ""
     - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     - "  &#FFE066&l✦ CẢM ƠN ĐẠI GIA ỦNG HỘ MÁY CHỦ ✦"
     - "  &fNgười chơi &#72EFDD&l%player% &fvừa nạp &#80ED99&l%amount_short% &7(%amount_formatted%)"
     - "  &#90E0EF&l⚡ BUFF TOÀN SERVER (%duration% phút): &f%effects%"
-    - "  &#FF4D6D&l🧧 LÌ XÌ TOÀN SERVER: &fMọi người đều đã nhận Lì Xì từ &#72EFDD%player%&f!"
+    - "  &#FF4D6D&l🧧 LÌ XÌ TOÀN SERVER: &fMọi người online đều đã nhận Lì Xì từ &#72EFDD%player%&f!"
     - "  &7Cảm ơn &#72EFDD%player% &7đã đồng hành cùng máy chủ!"
     - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     - ""
@@ -228,10 +282,11 @@ messages:
   admin-help:
     - "&#F4A261&m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     - "  &#FFE066&l✦ HƯỚNG DẪN QUẢN TRỊ SORANAP (ADMIN) ✦"
-    - "  &#80ED99/nap admin give <player> <số_tiền> &8- &fCộng Coin + Buff 15p &7(VD: 50k, 1m)"
-    - "  &#C77DFF/nap admin promo start <+50%|x2> [time] &8- &fBật tự nhân Coin &7(VD: 2h, 23:59)"
+    - "  &#80ED99/nap admin give <player> <số_tiền> &8- &fCộng SoraCoin + Buff 30p + Lì Xì"
+    - "  &#80ED99/nap admin trigger <player> <số_tiền> &8- &fChỉ kích hoạt thông báo/buff/lì xì (dùng cho SoraCoin)"
+    - "  &#C77DFF/nap admin promo start <+50%|x2> [time] &8- &fBật tự nhân Coin &7(VD: 2h, 25/12 23:59)"
     - "  &#C77DFF/nap admin promo stop|status &8- &fTắt hoặc xem khuyến mãi Coin"
-    - "  &#FF758F/napthongbao \"<nội dung>\" <time> <60s|10l> &8- &fThông báo chat giờ VN"
+    - "  &#FF758F/napthongbao \"<nội dung>\" <time> <20m|10l> &8- &fThông báo chat giờ VN"
     - "  &#FF758F/napthongbao help|status|stop &8- &fXem hướng dẫn / tắt thông báo chat"
     - "  &#90E0EF/nap admin status &8- &fXem hiệu ứng buff & thời gian còn lại"
     - "  &#90E0EF/nap admin clear &8- &fHủy sớm buff toàn server"

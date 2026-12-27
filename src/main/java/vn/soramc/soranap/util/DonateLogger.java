@@ -1,6 +1,5 @@
 package vn.soramc.soranap.util;
 
-import org.bukkit.Bukkit;
 import vn.soramc.soranap.SoraNapPlugin;
 
 import java.io.BufferedWriter;
@@ -59,7 +58,7 @@ public final class DonateLogger {
         }
 
         final Path targetPath = logPath;
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> writeLine(targetPath, line));
+        plugin.submitIo(() -> writeLine(targetPath, line));
     }
 
     private synchronized void writeLine(Path logPath, String line) {

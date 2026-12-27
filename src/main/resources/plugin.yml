@@ -5,8 +5,9 @@ api-version: '26.2'
 authors:
   - Adminmikun
   - SoraMC
-description: Plugin nap coin, thong bao uu dai chat va kich hoat hieu ung buff toan server cho SoraMC
+description: Plugin nap coin tich hop SoraCoin, thong bao uu dai chat, li xi va buff toan server 30p cho SoraMC
 softdepend:
+  - SoraCoin
   - PlaceholderAPI
   - PlayerPoints
   - CoinsEngine
@@ -14,7 +15,7 @@ softdepend:
 commands:
   nap:
     description: Lenh quan tri nap coin va xem trang thai buff toan server
-    usage: '/nap admin give <player> <so_tien> | /nap admin <promo|status|clear|reload|help>'
+    usage: '/nap admin give|trigger <player> <so_tien> | /nap admin <promo|status|clear|reload|help>'
     aliases:
       - soranap
   napthongbao:

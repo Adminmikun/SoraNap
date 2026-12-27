@@ -4,6 +4,7 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -13,6 +14,8 @@ import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import vn.soramc.soranap.SoraNapPlugin;
+import vn.soramc.soranap.hook.SoraCoinBridge;
+import vn.soramc.soranap.listener.CoinWatchListener;
 import vn.soramc.soranap.manager.AnnounceManager;
 import vn.soramc.soranap.manager.BuffManager;
 import vn.soramc.soranap.manager.LuckyMoneyManager;
@@ -24,7 +27,6 @@ import vn.soramc.soranap.util.VnTimeParser;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,11 +35,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 public final class NapCommand implements CommandExecutor, TabCompleter {
 
-    private static final Pattern SAFE_PLAYER_NAME = Pattern.compile("^[a-zA-Z0-9_.*-]{1,32}$");
+    private static final Pattern SAFE_PLAYER_NAME = Pattern.compile("^[.*]?[a-zA-Z0-9_][a-zA-Z0-9_-]{0,31}$");
     private static final List<String> AMOUNT_SUGGESTIONS = List.of("10k", "20k", "50k", "100k", "200k", "500k", "1m");
     private static final List<String> PROMO_RATE_SUGGESTIONS = List.of("+20%", "+50%", "x2", "1.5x");
     private static final List<String> PROMO_DURATION_SUGGESTIONS = List.of("30m", "1h", "2h", "6h", "1d", "forever");
@@ -76,7 +79,8 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
 
         String sub = args[1].toLowerCase(Locale.ROOT);
         switch (sub) {
-            case "give" -> handleGive(sender, args, prefix);
+            case "give" -> handleGive(sender, args, prefix, true);
+            case "trigger", "notify" -> handleGive(sender, args, prefix, false);
             case "promo" -> handlePromo(sender, args, prefix);
             case "reload" -> handleReload(sender, prefix);
             case "status" -> handleStatus(sender, prefix);
@@ -85,6 +89,96 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
             default -> showAdminHelp(sender);
         }
         return true;
+    }
+
+    /**
+     * Called directly by {@link SoraCoinBridge} ONLY AFTER SoraCoin has committed a deposit,
+     * top-up package, or personal offer atomically to SQLite.
+     */
+    public void triggerFromSoraCoinEvent(
+            @Nullable UUID playerUuid,
+            String rawPlayerName,
+            long coinsAdded,
+            long instantCoins,
+            long priceVnd,
+            String packageName,
+            String actorLabel,
+            String source
+    ) {
+        if (rawPlayerName == null || !SAFE_PLAYER_NAME.matcher(rawPlayerName).matches() || coinsAdded <= 0L) {
+            return;
+        }
+        FileConfiguration config = plugin.getConfig();
+        long vndPerCoin = Math.max(1L, config.getLong("currency.vnd-per-coin", 1000L));
+        long maxVnd = Math.max(1_000L, config.getLong("currency.max-vnd", 100_000_000L));
+
+        boolean isPackageOrOffer = "PACKAGE".equalsIgnoreCase(source) || "PERSONAL_OFFER".equalsIgnoreCase(source);
+        long resolvedVnd;
+        if (priceVnd > 0L) {
+            resolvedVnd = Math.min(priceVnd, maxVnd);
+        } else if (isPackageOrOffer) {
+            resolvedVnd = 0L;
+        } else {
+            resolvedVnd = safeMultiplyClamped(coinsAdded, vndPerCoin, maxVnd);
+        }
+
+        String sourceTag = (packageName != null && !packageName.isBlank())
+                ? actorLabel + "/SoraCoin:" + packageName
+                : actorLabel + "/SoraCoin:" + source;
+
+        executeCelebration(
+                null,
+                sourceTag,
+                playerUuid,
+                rawPlayerName,
+                resolvedVnd,
+                coinsAdded,
+                coinsAdded,
+                0L,
+                "",
+                false,
+                false,
+                isPackageOrOffer
+        );
+    }
+
+    /**
+     * Fallback called by CoinWatchListener when an external coin-give command (e.g. PlayerPoints)
+     * credits coins to a member's account. Does NOT re-dispatch coin-commands.
+     */
+    public void triggerExternalCoinDeposit(String rawPlayerName, long coins, String actorLabel) {
+        if (rawPlayerName == null || !SAFE_PLAYER_NAME.matcher(rawPlayerName).matches() || coins <= 0L) {
+            return;
+        }
+        FileConfiguration config = plugin.getConfig();
+        long vndPerCoin = Math.max(1L, config.getLong("currency.vnd-per-coin", 1000L));
+        long maxVnd = Math.max(1_000L, config.getLong("currency.max-vnd", 100_000_000L));
+        long amountVnd = safeMultiplyClamped(coins, vndPerCoin, maxVnd);
+
+        executeCelebration(
+                null,
+                actorLabel,
+                null,
+                rawPlayerName,
+                amountVnd,
+                coins,
+                coins,
+                0L,
+                "",
+                false,
+                false,
+                false
+        );
+    }
+
+    private static long safeMultiplyClamped(long a, long b, long maxCap) {
+        if (a <= 0L || b <= 0L) {
+            return 0L;
+        }
+        if (a > maxCap / b) {
+            return maxCap;
+        }
+        return a * b;
     }
 
     private void showAdminHelp(CommandSender sender) {
@@ -201,7 +295,7 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    private void handleGive(CommandSender sender, String[] args, String prefix) {
+    private void handleGive(CommandSender sender, String[] args, String prefix, boolean dispatchCoinCommands) {
         FileConfiguration config = plugin.getConfig();
         if (args.length < 4) {
             sender.sendMessage(TextUtil.color(prefix + config.getString("messages.usage", "")));
@@ -216,52 +310,198 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        Player onlineTarget = Bukkit.getPlayerExact(rawPlayerName);
-        String targetName = onlineTarget != null ? onlineTarget.getName() : rawPlayerName;
-
         String rawAmount = args[3].trim();
-        OptionalLong parsedVnd = AmountParser.parseVnd(rawAmount);
-        if (parsedVnd.isEmpty()) {
-            String msg = config.getString("messages.invalid-amount", "&cSố tiền không hợp lệ: %input%")
-                    .replace("%input%", rawAmount);
-            sender.sendMessage(TextUtil.color(prefix + msg));
-            return;
-        }
-
-        long amountVnd = parsedVnd.getAsLong();
         long minVnd = Math.max(1L, config.getLong("currency.min-vnd", 1000L));
         long maxVnd = Math.max(minVnd, config.getLong("currency.max-vnd", 100_000_000L));
-        if (amountVnd < minVnd || amountVnd > maxVnd) {
-            String msg = config.getString("messages.amount-out-of-range", "&cSố tiền ngoài giới hạn!")
-                    .replace("%min%", AmountParser.formatVnd(minVnd))
-                    .replace("%max%", AmountParser.formatVnd(maxVnd));
-            sender.sendMessage(TextUtil.color(prefix + msg));
-            return;
+
+        long amountVnd;
+        if (!dispatchCoinCommands && (rawAmount.equals("0") || rawAmount.equalsIgnoreCase("0d") || rawAmount.equalsIgnoreCase("0đ"))) {
+            amountVnd = 0L;
+        } else {
+            OptionalLong parsedVnd = AmountParser.parseVnd(rawAmount);
+            if (parsedVnd.isEmpty()) {
+                String msg = config.getString("messages.invalid-amount", "&cSố tiền không hợp lệ: %input%")
+                        .replace("%input%", rawAmount);
+                sender.sendMessage(TextUtil.color(prefix + msg));
+                return;
+            }
+            amountVnd = parsedVnd.getAsLong();
+            if (dispatchCoinCommands && (amountVnd < minVnd || amountVnd > maxVnd)) {
+                String msg = config.getString("messages.amount-out-of-range", "&cSố tiền ngoài giới hạn!")
+                        .replace("%min%", AmountParser.formatVnd(minVnd))
+                        .replace("%max%", AmountParser.formatVnd(maxVnd));
+                sender.sendMessage(TextUtil.color(prefix + msg));
+                return;
+            }
+            if (!dispatchCoinCommands && amountVnd > maxVnd) {
+                amountVnd = maxVnd;
+            }
+        }
+
+        // Optional explicit coin count for /nap admin trigger <player> <vnd> [coins]
+        Long explicitCoins = null;
+        if (!dispatchCoinCommands && args.length >= 5) {
+            try {
+                long c = Long.parseLong(args[4].trim());
+                if (c > 0L) {
+                    explicitCoins = c;
+                }
+            } catch (NumberFormatException ignored) {
+                // Ignore non-numeric trailing args in trigger mode
+            }
         }
 
         PromoManager promoManager = plugin.getPromoManager();
         long vndPerCoin = Math.max(1L, config.getLong("currency.vnd-per-coin", 1000L));
-        long baseCoins = BigDecimal.valueOf(amountVnd)
-                .divide(BigDecimal.valueOf(vndPerCoin), 0, RoundingMode.CEILING)
-                .longValue();
-        double multiplier = promoManager.getEffectiveMultiplier();
-        long totalCoins = BigDecimal.valueOf(amountVnd)
-                .multiply(BigDecimal.valueOf(multiplier))
-                .divide(BigDecimal.valueOf(vndPerCoin), 0, RoundingMode.CEILING)
-                .longValue();
-        long bonusCoins = Math.max(0L, totalCoins - baseCoins);
+        long baseCoins;
+        long totalCoins;
+        long bonusCoins;
+        String promoNote = "";
 
-        if (totalCoins <= 0L) {
+        if (explicitCoins != null) {
+            baseCoins = explicitCoins;
+            totalCoins = explicitCoins;
+            bonusCoins = 0L;
+        } else if (!dispatchCoinCommands) {
+            // Trigger-only without explicit coins: compute base estimate without fabricating promo bonus
+            try {
+                baseCoins = amountVnd > 0L
+                        ? BigDecimal.valueOf(amountVnd).divide(BigDecimal.valueOf(vndPerCoin), 0, RoundingMode.CEILING).longValueExact()
+                        : 0L;
+            } catch (ArithmeticException ex) {
+                String msg = config.getString("messages.amount-out-of-range", "&cSố tiền ngoài giới hạn!")
+                        .replace("%min%", AmountParser.formatVnd(minVnd))
+                        .replace("%max%", AmountParser.formatVnd(maxVnd));
+                sender.sendMessage(TextUtil.color(prefix + msg));
+                return;
+            }
+            totalCoins = baseCoins;
+            bonusCoins = 0L;
+        } else {
+            try {
+                baseCoins = BigDecimal.valueOf(amountVnd)
+                        .divide(BigDecimal.valueOf(vndPerCoin), 0, RoundingMode.CEILING)
+                        .longValueExact();
+                double multiplier = promoManager.getEffectiveMultiplier();
+                totalCoins = BigDecimal.valueOf(amountVnd)
+                        .multiply(BigDecimal.valueOf(multiplier))
+                        .divide(BigDecimal.valueOf(vndPerCoin), 0, RoundingMode.CEILING)
+                        .longValueExact();
+                bonusCoins = Math.max(0L, totalCoins - baseCoins);
+                if (bonusCoins > 0L) {
+                    String rateLabel = promoManager.isActive()
+                            ? promoManager.getLabel()
+                            : PromoManager.formatLabel(null, multiplier);
+                    promoNote = " &d(" + baseCoins + " gốc + " + bonusCoins + " ưu đãi " + rateLabel + ")";
+                }
+            } catch (ArithmeticException ex) {
+                String msg = config.getString("messages.amount-out-of-range", "&cSố tiền ngoài giới hạn!")
+                        .replace("%min%", AmountParser.formatVnd(minVnd))
+                        .replace("%max%", AmountParser.formatVnd(maxVnd));
+                sender.sendMessage(TextUtil.color(prefix + msg));
+                return;
+            }
+        }
+
+        if (dispatchCoinCommands && totalCoins <= 0L) {
             sender.sendMessage(TextUtil.color(prefix + config.getString("messages.coin-zero", "&cSố tiền quá nhỏ!")));
             return;
         }
 
-        String promoNote = "";
-        if (bonusCoins > 0L) {
-            String rateLabel = promoManager.isActive()
-                    ? promoManager.getLabel()
-                    : PromoManager.formatLabel(null, multiplier);
-            promoNote = " &d(" + baseCoins + " gốc + " + bonusCoins + " ưu đãi " + rateLabel + ")";
+        // If SoraCoin direct API bridge is active on /nap admin give, credit atomically FIRST and ONLY celebrate if DB succeeds
+        SoraCoinBridge bridge = plugin.getSoraCoinBridge();
+        if (dispatchCoinCommands && bridge != null && bridge.isConnected()) {
+            final long finalVnd = amountVnd;
+            final long finalTotalCoins = totalCoins;
+            final long finalBaseCoins = baseCoins;
+            final long finalBonusCoins = bonusCoins;
+            final String finalPromoNote = promoNote;
+            final String actorName = sender.getName();
+
+            bridge.giveByName(rawPlayerName, totalCoins, actorName, "")
+                    .thenAccept(outcome -> {
+                        if (!plugin.isEnabled()) {
+                            return;
+                        }
+                        try {
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (!plugin.isEnabled()) {
+                                return;
+                            }
+                        if (!outcome.success()) {
+                            String errMsg = config.getString(
+                                            "messages.coin-credit-failed",
+                                            "&#FF6B6BKhông thể cộng Sora Coin cho &f%player% &#FF6B6B(Lý do: &#FFE066%error%&#FF6B6B). Đã hủy phát Buff & Lì Xì."
+                                    )
+                                    .replace("%player%", rawPlayerName)
+                                    .replace("%error%", outcome.errorKey() != null ? outcome.errorKey() : "database-error");
+                            sender.sendMessage(TextUtil.color(prefix + errMsg));
+                            return;
+                        }
+                        executeCelebration(
+                                sender,
+                                actorName,
+                                null,
+                                rawPlayerName,
+                                finalVnd,
+                                finalTotalCoins,
+                                finalBaseCoins,
+                                finalBonusCoins,
+                                finalPromoNote,
+                                false,
+                                true,
+                                false
+                        );
+                        });
+                        } catch (IllegalPluginAccessException ignored) {
+                        }
+                    });
+            return;
+        }
+
+        executeCelebration(
+                sender,
+                sender.getName(),
+                null,
+                rawPlayerName,
+                amountVnd,
+                totalCoins,
+                baseCoins,
+                bonusCoins,
+                promoNote,
+                dispatchCoinCommands,
+                false,
+                false
+        );
+    }
+
+    private void executeCelebration(
+            @Nullable CommandSender adminSender,
+            String actorName,
+            @Nullable UUID knownTargetUuid,
+            String rawPlayerName,
+            long amountVnd,
+            long totalCoins,
+            long baseCoins,
+            long bonusCoins,
+            String promoNote,
+            boolean dispatchCoinCommands,
+            boolean creditedViaBridge,
+            boolean skipDonorPrivate
+    ) {
+        FileConfiguration config = plugin.getConfig();
+        String prefix = config.getString("messages.prefix", "&6&l[SoraNap] &r");
+
+        Player onlineTarget = knownTargetUuid != null ? Bukkit.getPlayer(knownTargetUuid) : Bukkit.getPlayerExact(rawPlayerName);
+        if (onlineTarget == null) {
+            onlineTarget = Bukkit.getPlayerExact(rawPlayerName);
+        }
+        String targetName = onlineTarget != null ? onlineTarget.getName() : rawPlayerName;
+        UUID resolvedUuid = onlineTarget != null ? onlineTarget.getUniqueId() : knownTargetUuid;
+
+        CoinWatchListener watchListener = plugin.getCoinWatchListener();
+        if (watchListener != null) {
+            watchListener.markTriggered(targetName);
         }
 
         String amountFormatted = AmountParser.formatVnd(amountVnd);
@@ -276,21 +516,32 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
         placeholders.put("%amount_vnd%", String.valueOf(amountVnd));
         placeholders.put("%amount_formatted%", amountFormatted);
         placeholders.put("%amount_short%", amountShort);
-        placeholders.put("%admin%", sender.getName());
+        placeholders.put("%admin%", actorName);
 
-        // 1. Dispatch console coin commands
-        for (String cmdTemplate : config.getStringList("currency.coin-commands")) {
-            if (cmdTemplate == null || cmdTemplate.isBlank()) {
-                continue;
+        // 1. Dispatch console coin commands ONLY in fallback mode (when SoraCoinBridge is not active)
+        if (dispatchCoinCommands) {
+            Runnable dispatch = () -> {
+                for (String cmdTemplate : config.getStringList("currency.coin-commands")) {
+                    if (cmdTemplate == null || cmdTemplate.isBlank()) {
+                        continue;
+                    }
+                    String resolvedCmd = sanitizeControlChars(TextUtil.replacePlaceholders(cmdTemplate, placeholders)).trim();
+                    if (resolvedCmd.startsWith("/")) {
+                        resolvedCmd = resolvedCmd.substring(1).trim();
+                    }
+                    if (!resolvedCmd.isBlank()) {
+                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), resolvedCmd);
+                    }
+                }
+            };
+            if (watchListener != null) {
+                watchListener.runSuppressed(dispatch);
+            } else {
+                dispatch.run();
             }
-            String resolvedCmd = TextUtil.replacePlaceholders(cmdTemplate, placeholders);
-            if (resolvedCmd.startsWith("/")) {
-                resolvedCmd = resolvedCmd.substring(1);
-            }
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), resolvedCmd);
         }
 
-        // 2. Trigger global server buff
+        // 2. Trigger global server buff (Hero of the Village default + random additional effects, 30m)
         BuffManager buffManager = plugin.getBuffManager();
         List<BuffEffectEntry> triggeredEffects = buffManager.triggerBuff(targetName);
         String effectsSummary = buffManager.formatEffectsSummary(triggeredEffects);
@@ -299,38 +550,61 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
         placeholders.put("%duration%", String.valueOf(buffManager.getDurationMinutes()));
         placeholders.put("%time_left%", TextUtil.formatDuration(buffManager.getRemainingSeconds()));
 
-        // 3. Broadcast announcement to entire server
+        // 3. Distribute Lì Xì BEFORE broadcast so announcement truthfully reflects actual rewards
+        boolean luckyMoneyEnabled = config.getBoolean("lucky-money.enabled", true);
+        LuckyMoneyManager.RewardResult lixi = plugin.getLuckyMoneyManager()
+                .distributeLuckyMoney(resolvedUuid, targetName, onlineTarget, amountVnd);
+
+        // 4. Broadcast announcement to entire server (skip Lì Xì line if lucky-money is disabled)
         for (String line : config.getStringList("messages.broadcast")) {
+            if (!luckyMoneyEnabled && line != null) {
+                String lowerLine = line.toLowerCase(Locale.ROOT);
+                if (lowerLine.contains("lì xì") || lowerLine.contains("li xi")) {
+                    continue;
+                }
+            }
             Bukkit.broadcast(TextUtil.color(TextUtil.replacePlaceholders(line, placeholders)));
         }
 
-        // 4. Title & Sound for all online players
+        // 5. Title & Sound for all online players
         sendGlobalTitleAndSound(config, placeholders);
 
-        // 5. Private thank-you message for donor if online
-        if (onlineTarget != null && onlineTarget.isOnline()) {
+        // 6. Private thank-you message for donor if online (skipped for SoraCoin packages/offers since SoraCoin sends its own detailed receipt)
+        if (!skipDonorPrivate && onlineTarget != null && onlineTarget.isOnline()) {
             String donorMsg = config.getString("messages.donor-private", "");
             if (donorMsg != null && !donorMsg.isBlank()) {
                 onlineTarget.sendMessage(TextUtil.color(prefix + TextUtil.replacePlaceholders(donorMsg, placeholders)));
             }
         }
 
-        // 6. Distribute Lì Xì (Money + EXP) to donor & all online players
-        LuckyMoneyManager.RewardResult lixi = plugin.getLuckyMoneyManager()
-                .distributeLuckyMoney(targetName, onlineTarget, amountVnd);
-
-        // 7. Feedback to Admin
-        String adminSuccess = config.getString("messages.admin-success", "&aĐã nạp thành công!");
-        sender.sendMessage(TextUtil.color(prefix + TextUtil.replacePlaceholders(adminSuccess, placeholders)));
+        // 7. Feedback to Admin (if invoked via command)
+        if (adminSender != null) {
+            String successKey = (dispatchCoinCommands || creditedViaBridge)
+                    ? "messages.admin-success"
+                    : "messages.admin-trigger-success";
+            String fallback = successKey.equals("messages.admin-success")
+                    ? "&aĐã nạp thành công!"
+                    : "&aĐã kích hoạt thông báo, buff và lì xì cho &b%player%&a (không cộng trùng Coin)!";
+            String adminSuccess = config.getString(successKey, fallback);
+            adminSender.sendMessage(TextUtil.color(prefix + TextUtil.replacePlaceholders(adminSuccess, placeholders)));
+        }
 
         // 8. Async UTC+7 log
         String promoLogTag = bonusCoins > 0L
                 ? " (base=" + baseCoins + ", bonus=+" + bonusCoins + ")"
                 : "";
+        String modeTag = dispatchCoinCommands ? "" : " [api-or-hook]";
         String lixiLogTag = lixi.donorMoney() > 0 || lixi.donorExpLevels() > 0 || lixi.serverRecipients() > 0
                 ? " | lixi_donor=" + LuckyMoneyManager.formatMoneyShort(lixi.donorMoney()) + "+" + lixi.donorExpLevels() + "lv | lixi_players=" + lixi.serverRecipients()
                 : "";
-        plugin.getDonateLogger().logAsync(sender.getName(), targetName, amountVnd, totalCoins, effectsSummary + promoLogTag + lixiLogTag);
+        plugin.getDonateLogger().logAsync(actorName, targetName, amountVnd, totalCoins, effectsSummary + promoLogTag + modeTag + lixiLogTag);
+    }
+
+    private static String sanitizeControlChars(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.replaceAll("[\r\n\u0000]", " ");
     }
 
     private void sendGlobalTitleAndSound(FileConfiguration config, Map<String, String> placeholders) {
@@ -341,9 +615,9 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
         if (titleEnabled) {
             String main = TextUtil.replacePlaceholders(config.getString("title.main", ""), placeholders);
             String sub = TextUtil.replacePlaceholders(config.getString("title.sub", ""), placeholders);
-            long fadeIn = Math.max(0L, config.getLong("title.fade-in-ticks", 10L)) * 50L;
-            long stay = Math.max(0L, config.getLong("title.stay-ticks", 70L)) * 50L;
-            long fadeOut = Math.max(0L, config.getLong("title.fade-out-ticks", 20L)) * 50L;
+            long fadeIn = Math.min(600L, Math.max(0L, config.getLong("title.fade-in-ticks", 10L))) * 50L;
+            long stay = Math.min(600L, Math.max(0L, config.getLong("title.stay-ticks", 70L))) * 50L;
+            long fadeOut = Math.min(600L, Math.max(0L, config.getLong("title.fade-out-ticks", 20L))) * 50L;
 
             title = Title.title(
                     TextUtil.color(main),
@@ -354,12 +628,12 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
 
         Sound sound = null;
         if (soundEnabled) {
-            String rawKey = config.getString("sound.key", "entity.player.levelup").trim().toLowerCase(Locale.ROOT);
+            String rawKey = config.getString("sound.key", "entity.ender_dragon.growl").trim().toLowerCase(Locale.ROOT);
             if (!rawKey.contains(":")) {
                 rawKey = "minecraft:" + rawKey;
             }
-            float volume = (float) config.getDouble("sound.volume", 0.9);
-            float pitch = (float) config.getDouble("sound.pitch", 1.1);
+            float volume = (float) Math.max(0.0, Math.min(2.0, config.getDouble("sound.volume", 1.0)));
+            float pitch = (float) Math.max(0.5, Math.min(2.0, config.getDouble("sound.pitch", 1.0)));
             try {
                 sound = Sound.sound(Key.key(rawKey), Sound.Source.MASTER, volume, pitch);
             } catch (Exception ex) {
@@ -417,11 +691,11 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args.length == 2 && args[0].equalsIgnoreCase("admin")) {
-            return filterPrefix(List.of("give", "promo", "status", "clear", "reload", "help"), args[1]);
+            return filterPrefix(List.of("give", "trigger", "promo", "status", "clear", "reload", "help"), args[1]);
         }
 
         if (args.length == 3 && args[0].equalsIgnoreCase("admin")) {
-            if (args[1].equalsIgnoreCase("give")) {
+            if (args[1].equalsIgnoreCase("give") || args[1].equalsIgnoreCase("trigger") || args[1].equalsIgnoreCase("notify")) {
                 List<String> names = new ArrayList<>();
                 for (Player player : Bukkit.getOnlinePlayers()) {
                     names.add(player.getName());
@@ -434,7 +708,7 @@ public final class NapCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args.length == 4 && args[0].equalsIgnoreCase("admin")) {
-            if (args[1].equalsIgnoreCase("give")) {
+            if (args[1].equalsIgnoreCase("give") || args[1].equalsIgnoreCase("trigger") || args[1].equalsIgnoreCase("notify")) {
                 return filterPrefix(AMOUNT_SUGGESTIONS, args[3]);
             }
             if (args[1].equalsIgnoreCase("promo") && args[2].equalsIgnoreCase("start")) {

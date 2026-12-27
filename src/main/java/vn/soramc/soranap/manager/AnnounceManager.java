@@ -21,6 +21,20 @@ public final class AnnounceManager {
 
     private final SoraNapPlugin plugin;
     private final File stateFile;
+    private final Object fileSaveLock = new Object();
+
+    private record AnnounceSnapshot(
+            boolean active,
+            String content,
+            long endEpochMillis,
+            long intervalSeconds,
+            int remainingRepeats,
+            ZoneId zoneId
+    ) {
+        boolean isCurrentlyActive() {
+            return active && (endEpochMillis <= 0L || System.currentTimeMillis() < endEpochMillis);
+        }
+    }
 
     private boolean active;
     private String content = "";
@@ -31,6 +45,7 @@ public final class AnnounceManager {
     private long defaultIntervalSeconds = 300L;
     private boolean notifyOnJoin = true;
     private ZoneId zoneId = VnTimeParser.DEFAULT_VN_ZONE;
+    private volatile AnnounceSnapshot snapshot = new AnnounceSnapshot(false, "", 0L, 300L, -1, VnTimeParser.DEFAULT_VN_ZONE);
 
     private BukkitTask expiryTask;
     private BukkitTask repeatTask;
@@ -53,6 +68,18 @@ public final class AnnounceManager {
             }
             restartTasks();
         }
+        publishSnapshot();
+    }
+
+    private void publishSnapshot() {
+        this.snapshot = new AnnounceSnapshot(
+                this.active,
+                this.content == null ? "" : this.content,
+                this.endEpochMillis,
+                this.intervalSeconds,
+                this.remainingRepeats,
+                this.zoneId
+        );
     }
 
     /**
@@ -64,6 +91,7 @@ public final class AnnounceManager {
         this.endEpochMillis = Math.max(0L, endEpochMillis);
         this.intervalSeconds = customIntervalSeconds > 0L ? customIntervalSeconds : this.defaultIntervalSeconds;
         this.remainingRepeats = -1;
+        publishSnapshot();
 
         saveState();
         restartTasks();
@@ -83,6 +111,7 @@ public final class AnnounceManager {
         if (clampedCount == 1) {
             this.intervalSeconds = this.defaultIntervalSeconds;
             this.remainingRepeats = 0;
+            publishSnapshot();
             broadcastNow();
             stopAnnounce(false);
             return;
@@ -96,6 +125,7 @@ public final class AnnounceManager {
             this.intervalSeconds = this.defaultIntervalSeconds;
         }
         this.remainingRepeats = afterFirst;
+        publishSnapshot();
 
         saveState();
         restartTasks();
@@ -104,6 +134,7 @@ public final class AnnounceManager {
 
     public void updateIntervalSeconds(long newIntervalSeconds) {
         this.intervalSeconds = Math.max(1L, newIntervalSeconds);
+        publishSnapshot();
         if (active) {
             saveState();
             restartTasks();
@@ -116,6 +147,7 @@ public final class AnnounceManager {
         this.content = "";
         this.endEpochMillis = 0L;
         this.remainingRepeats = -1;
+        publishSnapshot();
 
         cancelTasks();
         saveState();
@@ -130,55 +162,52 @@ public final class AnnounceManager {
     }
 
     public boolean isActive() {
-        if (!active) {
-            return false;
-        }
-        if (endEpochMillis > 0L && System.currentTimeMillis() >= endEpochMillis) {
-            stopAnnounce(true);
-            return false;
-        }
-        return true;
+        return snapshot.isCurrentlyActive();
     }
 
     public String getContent() {
-        return isActive() ? content : "";
+        AnnounceSnapshot snap = this.snapshot;
+        return snap.isCurrentlyActive() ? snap.content() : "";
     }
 
     public long getIntervalSeconds() {
-        return intervalSeconds;
+        return snapshot.intervalSeconds();
     }
 
     public int getRemainingRepeats() {
-        return remainingRepeats;
+        return snapshot.remainingRepeats();
     }
 
     public ZoneId getZoneId() {
-        return zoneId;
+        return snapshot.zoneId();
     }
 
     public String getRepeatModeDisplay() {
-        if (remainingRepeats >= 0) {
-            return "Còn " + remainingRepeats + " lần (mỗi " + intervalSeconds + "s)";
+        AnnounceSnapshot snap = this.snapshot;
+        if (snap.remainingRepeats() >= 0) {
+            return "Còn " + snap.remainingRepeats() + " lần (mỗi " + snap.intervalSeconds() + "s)";
         }
-        return "Mỗi " + intervalSeconds + "s";
+        return "Mỗi " + snap.intervalSeconds() + "s";
     }
 
     public String getFormattedTimeLeft() {
-        if (!isActive()) {
+        AnnounceSnapshot snap = this.snapshot;
+        if (!snap.isCurrentlyActive()) {
             return "Không có";
         }
-        if (endEpochMillis <= 0L) {
-            return remainingRepeats == 0 ? "1 lần" : "Đến khi tắt";
+        if (snap.endEpochMillis() <= 0L) {
+            return snap.remainingRepeats() == 0 ? "1 lần" : "Đến khi tắt";
         }
-        long sec = Math.max(0L, (endEpochMillis - System.currentTimeMillis()) / 1000L);
+        long sec = Math.max(0L, (snap.endEpochMillis() - System.currentTimeMillis()) / 1000L);
         return TextUtil.formatDuration(sec);
     }
 
     public String getFormattedEndTimeVn() {
-        if (!isActive()) {
+        AnnounceSnapshot snap = this.snapshot;
+        if (!snap.isCurrentlyActive()) {
             return "Không có";
         }
-        return VnTimeParser.formatVnDateTime(endEpochMillis, zoneId);
+        return VnTimeParser.formatVnDateTime(snap.endEpochMillis(), snap.zoneId());
     }
 
     public void handlePlayerJoin(Player player) {
@@ -209,16 +238,18 @@ public final class AnnounceManager {
         if (!isActive()) {
             return;
         }
-        if (!Bukkit.getOnlinePlayers().isEmpty()) {
-            Map<String, String> placeholders = buildPlaceholders();
-            List<String> lines = plugin.getConfig().getStringList("announce.messages.repeat-chat");
-            for (String line : lines) {
-                Bukkit.broadcast(TextUtil.color(TextUtil.replacePlaceholders(line, placeholders)));
-            }
+        if (Bukkit.getOnlinePlayers().isEmpty()) {
+            return;
+        }
+        Map<String, String> placeholders = buildPlaceholders();
+        List<String> lines = plugin.getConfig().getStringList("announce.messages.repeat-chat");
+        for (String line : lines) {
+            Bukkit.broadcast(TextUtil.color(TextUtil.replacePlaceholders(line, placeholders)));
         }
 
         if (remainingRepeats > 0) {
             remainingRepeats--;
+            publishSnapshot();
             if (remainingRepeats <= 0) {
                 stopAnnounce(true);
             } else {
@@ -285,30 +316,48 @@ public final class AnnounceManager {
         this.endEpochMillis = savedEnd;
         this.intervalSeconds = Math.max(1L, state.getLong("interval-seconds", defaultIntervalSeconds));
         this.remainingRepeats = state.getInt("remaining-repeats", -1);
+        publishSnapshot();
         restartTasks();
         plugin.getLogger().info("Đã khôi phục thông báo nạp (" + getRepeatModeDisplay() + ", kết thúc VN: " + getFormattedEndTimeVn() + ").");
     }
 
     private void saveState() {
-        if (!active) {
-            clearStateFile();
-            return;
-        }
-        YamlConfiguration state = new YamlConfiguration();
-        state.set("active", true);
-        state.set("content", content);
-        state.set("end-epoch-millis", endEpochMillis);
-        state.set("interval-seconds", intervalSeconds);
-        state.set("remaining-repeats", remainingRepeats);
-        try {
-            plugin.getDataFolder().mkdirs();
-            state.save(stateFile);
-        } catch (IOException ex) {
-            plugin.getLogger().log(Level.WARNING, "Không thể lưu announce-state.yml", ex);
-        }
+        final boolean snapActive = this.active;
+        final String snapContent = this.content;
+        final long snapEnd = this.endEpochMillis;
+        final long snapInterval = this.intervalSeconds;
+        final int snapRepeats = this.remainingRepeats;
+        Runnable ioTask = () -> {
+            synchronized (fileSaveLock) {
+                if (!snapActive) {
+                    clearStateFileSync();
+                    return;
+                }
+                YamlConfiguration state = new YamlConfiguration();
+                state.set("active", true);
+                state.set("content", snapContent);
+                state.set("end-epoch-millis", snapEnd);
+                state.set("interval-seconds", snapInterval);
+                state.set("remaining-repeats", snapRepeats);
+                try {
+                    SoraNapPlugin.saveYamlAtomic(stateFile, state);
+                } catch (IOException ex) {
+                    plugin.getLogger().log(Level.WARNING, "Không thể lưu announce-state.yml", ex);
+                }
+            }
+        };
+        plugin.submitIo(ioTask);
     }
 
     private void clearStateFile() {
+        plugin.submitIo(() -> {
+            synchronized (fileSaveLock) {
+                clearStateFileSync();
+            }
+        });
+    }
+
+    private void clearStateFileSync() {
         if (stateFile.exists() && !stateFile.delete()) {
             YamlConfiguration state = new YamlConfiguration();
             state.set("active", false);

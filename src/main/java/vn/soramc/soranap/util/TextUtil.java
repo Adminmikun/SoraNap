@@ -4,6 +4,9 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public final class TextUtil {
 
@@ -27,12 +30,22 @@ public final class TextUtil {
         if (template == null || template.isEmpty() || values == null || values.isEmpty()) {
             return template == null ? "" : template;
         }
-        String result = template;
-        for (Map.Entry<String, String> entry : values.entrySet()) {
-            String val = entry.getValue() == null ? "" : entry.getValue();
-            result = result.replace(entry.getKey(), val);
+        String regex = values.keySet().stream()
+                .filter(k -> k != null && !k.isEmpty())
+                .sorted((a, b) -> Integer.compare(b.length(), a.length()))
+                .map(Pattern::quote)
+                .collect(Collectors.joining("|"));
+        if (regex.isEmpty()) {
+            return template;
         }
-        return result;
+        Matcher matcher = Pattern.compile(regex).matcher(template);
+        StringBuilder sb = new StringBuilder(template.length());
+        while (matcher.find()) {
+            String replacement = values.get(matcher.group());
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement == null ? "" : replacement));
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
     }
 
     public static String formatDuration(long totalSeconds) {

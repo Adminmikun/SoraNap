@@ -115,6 +115,10 @@ public final class NapThongBaoCommand implements CommandExecutor, TabCompleter {
 
         String remainder = full.substring(closeQuote + 1).trim();
         String[] tail = remainder.isEmpty() ? new String[0] : remainder.split("\\s+");
+        if (tail.length == 0) {
+            sender.sendMessage(TextUtil.color(prefix + config.getString("announce.messages.usage", "")));
+            return true;
+        }
 
         ZoneId zone = am.getZoneId();
         long endEpochMillis = 0L;
@@ -141,6 +145,10 @@ public final class NapThongBaoCommand implements CommandExecutor, TabCompleter {
         }
 
         // Parse optional repeat argument: <60s / 2m> OR <10 / 10l>
+        if (repeatArgIndex + 1 < tail.length) {
+            sender.sendMessage(TextUtil.color(prefix + config.getString("announce.messages.usage", "")));
+            return true;
+        }
         if (repeatArgIndex < tail.length) {
             String repeatToken = tail[repeatArgIndex].trim();
             OptionalLong durationSec = VnTimeParser.parseRelativeDurationSeconds(repeatToken);
@@ -193,10 +201,12 @@ public final class NapThongBaoCommand implements CommandExecutor, TabCompleter {
             return filterPrefix(List.of("30s", "60s", "120s", "300s"), args[1]);
         }
 
-        String joined = String.join(" ", args);
-        long quoteCount = joined.chars().filter(ch -> ch == '"').count();
-        if (quoteCount >= 2) {
+        String joined = String.join(" ", args).replace('\u201c', '"').replace('\u201d', '"');
+        if (joined.startsWith("\"")) {
             int closeIdx = joined.indexOf('"', 1);
+            if (closeIdx <= 1) {
+                return List.of();
+            }
             String after = joined.substring(closeIdx + 1).trim();
             int afterCount = after.isEmpty() ? 0 : after.split("\\s+").length;
             boolean endsWithSpace = args[args.length - 1].isEmpty();
